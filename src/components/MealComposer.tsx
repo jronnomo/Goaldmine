@@ -299,6 +299,9 @@ export function MealComposer(props: MealComposerProps) {
   const [saveMealName, setSaveMealName] = useState("");
   const [saveMealPending, setSaveMealPending] = useState(false);
   const [saveMealNote, setSaveMealNote] = useState<{ ok: boolean; text: string } | null>(null);
+  // Meals saved from this composer instance — fed to the quick-pick row so a
+  // fresh save appears as a chip without waiting for a refetch.
+  const [justSavedMeals, setJustSavedMeals] = useState<SavedMealLite[]>([]);
 
   // Exact-time disclosure
   const [showExactTime, setShowExactTime] = useState(false);
@@ -497,6 +500,7 @@ export function MealComposer(props: MealComposerProps) {
     quickPickFoods,
     libraryFoods,
     savedMeals,
+    justSavedMeals,
   });
 
   // ── Item ops ───────────────────────────────────────────────────────────────
@@ -588,6 +592,7 @@ export function MealComposer(props: MealComposerProps) {
       });
       if (res.ok) {
         setSaveMealNote({ ok: true, text: res.message });
+        setJustSavedMeals((prev) => [res.meal, ...prev.filter((m) => m.id !== res.meal.id)]);
         setSaveMealName("");
       } else {
         setSaveMealNote({ ok: false, text: res.error });

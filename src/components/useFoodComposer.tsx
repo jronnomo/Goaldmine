@@ -262,6 +262,7 @@ export function useFoodComposer({
   quickPickFoods,
   libraryFoods,
   savedMeals,
+  justSavedMeals,
 }: {
   /**
    * Called on every food-resolved add (chip / scan / estimate / add-anyway). B-3 rule:
@@ -286,6 +287,13 @@ export function useFoodComposer({
    * loaded-and-empty (renders the coach note).
    */
   savedMeals?: SavedMealLite[];
+  /**
+   * Meals the host just saved via "Save as meal" this session. Prepended and
+   * winning over the base list by id (the localAdditions precedent) so a fresh
+   * save shows as a chip immediately — the base list is a server snapshot that
+   * won't include it until the next fetch/RSC pass.
+   */
+  justSavedMeals?: SavedMealLite[];
 }): { controls: ReactNode; sheet: ReactNode } {
   // Quick-pick chip state: two orthogonal state slices, merged via useMemo.
   //   lazyFoods    — fetched on mount (no prop provided path)
@@ -310,13 +318,13 @@ export function useFoodComposer({
   // next RSC pass (deleteSavedMeal revalidates /nutrition).
   const [removedSavedMealIds, setRemovedSavedMealIds] = useState<Set<string>>(() => new Set());
   const savedMealListRaw = savedMeals ?? lazySavedMeals;
-  const savedMealList = useMemo(
-    () =>
-      savedMealListRaw === null
-        ? null
-        : savedMealListRaw.filter((m) => !removedSavedMealIds.has(m.id)),
-    [savedMealListRaw, removedSavedMealIds],
-  );
+  const savedMealList = useMemo(() => {
+    const local = justSavedMeals ?? [];
+    if (savedMealListRaw === null && local.length === 0) return null;
+    const localIds = new Set(local.map((m) => m.id));
+    const base = (savedMealListRaw ?? []).filter((m) => !localIds.has(m.id));
+    return [...local, ...base].filter((m) => !removedSavedMealIds.has(m.id));
+  }, [savedMealListRaw, justSavedMeals, removedSavedMealIds]);
 
   // SavedMeal sheet state: which meal is open + the servings being composed.
   const [activeSavedMeal, setActiveSavedMeal] = useState<SavedMealLite | null>(null);
@@ -356,12 +364,22 @@ export function useFoodComposer({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // intentionally once on mount
 
-  // #296: SavedMeal lazy fetch — exact mirror of the quickPickFoods pattern.
+  // #296: SavedMeal lazy fetch — mirror of the quickPickFoods pattern, plus a
+  // re-query whenever the page regains focus (a meal saved elsewhere — e.g. by
+  // the coach via save_meal — would otherwise stay invisible until remount).
   useEffect(() => {
     if (savedMeals !== undefined) return; // server provided → skip
-    listSavedMealsLite()
-      .then((meals) => setLazySavedMeals(meals))
-      .catch(() => {});
+    const load = () => {
+      listSavedMealsLite()
+        .then((meals) => setLazySavedMeals(meals))
+        .catch(() => {});
+    };
+    load();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // intentionally once on mount
 
@@ -608,7 +626,7 @@ export function useFoodComposer({
                 aria-label="Saved meals"
                 className="flex gap-2 overflow-x-auto py-1 [-webkit-overflow-scrolling:touch]"
               >
-                {savedMealList.slice(0, 8).map((meal) => {
+                {savedMealList.map((meal) => {
                   const macroLine = savedMealChipMacros(meal.macros);
                   return (
                     <button

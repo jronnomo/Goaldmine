@@ -187,6 +187,17 @@ export function LogLauncher({
     prevOpenRef.current = !!open;
   }, [open]);
 
+  // Re-query when the app regains focus while the sheet is open — a meal saved
+  // elsewhere (the coach's save_meal, another tab) shows without a reopen.
+  useEffect(() => {
+    if (!open) return;
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void fetchData();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [open]);
+
   const toggle = (key: ExpandedRow & string) => {
     setExpanded((prev) => (prev === key ? null : key));
   };

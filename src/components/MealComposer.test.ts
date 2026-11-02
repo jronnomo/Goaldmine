@@ -238,6 +238,18 @@ describe("MealComposer — SavedMeal quick-pick row (#296)", () => {
     expect(html).not.toContain("saved-meal-empty");
   });
 
+  it("renders EVERY saved meal — no 8-chip cut (a 9th+ meal was invisible and got re-created as a duplicate)", () => {
+    const many: SavedMealLite[] = Array.from({ length: 12 }, (_, i) => ({
+      ...BROOKIE,
+      id: `sm-${i}`,
+      name: `Meal ${i}`,
+    }));
+    const html = renderToStaticMarkup(
+      createElement(MealComposer, { mode: "create", savedMeals: many }),
+    );
+    for (let i = 0; i < 12; i++) expect(html).toContain(`data-testid="saved-meal-chip-sm-${i}"`);
+  });
+
   it("chips are buttons that open a sheet — never a direct one-tap log (no submit-type chip)", () => {
     const html = renderToStaticMarkup(
       createElement(MealComposer, { mode: "create", savedMeals: [BOWL] }),

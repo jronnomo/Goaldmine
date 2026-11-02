@@ -21,30 +21,42 @@ import {
   type SavedMealLite,
 } from "@/lib/saved-meal";
 
+const SAVED_MEAL_LITE_SELECT = {
+  id: true,
+  name: true,
+  items: true,
+  macros: true,
+  defaultServings: true,
+} as const;
+
 /**
- * The user's saved meals for the quick-pick chips row, name-ascending (the
- * shipped list_saved_meals ordering — SavedMeal has no usage columns to
- * mirror getQuickPickFoods' favorite/usage sort with). Cap matches the food
- * quick-pick's shipped `limit = 8` (research band ⚠[6–12]).
+ * The user's saved meals for the quick-pick chips row, most-recently
+ * saved/updated first (SavedMeal has no usage columns to mirror
+ * getQuickPickFoods' favorite/usage sort with). The row scrolls horizontally,
+ * so the cap is a safety bound, not a UX cut: the old name-asc + take(8)
+ * silently hid every meal past the 8th alphabetically — including one just
+ * saved — and led to duplicate re-creation.
  */
-export async function listSavedMealsLite(limit = 8): Promise<SavedMealLite[]> {
+export async function listSavedMealsLite(limit = 50): Promise<SavedMealLite[]> {
   const db = await getDb();
   const rows = await db.savedMeal.findMany({
-    orderBy: { name: "asc" },
+    orderBy: [{ updatedAt: "desc" }, { name: "asc" }],
     take: limit,
-    select: {
-      id: true,
-      name: true,
-      items: true,
-      macros: true,
-      defaultServings: true,
-    },
+    select: SAVED_MEAL_LITE_SELECT,
   });
   return rows.map(toSavedMealLite);
 }
 
 export type CreateSavedMealResult =
-  | { ok: true; id: string; name: string; updated: boolean; message: string }
+  | {
+      ok: true;
+      id: string;
+      name: string;
+      updated: boolean;
+      message: string;
+      /** The saved row in quick-pick shape, so the composer can show it immediately. */
+      meal: SavedMealLite;
+    }
   | { ok: false; error: string };
 
 /**
@@ -107,13 +119,14 @@ export async function createSavedMealFromComposition(input: {
             macros === undefined ? Prisma.DbNull : (macros as Prisma.InputJsonValue),
           defaultServings,
         },
-        select: { id: true, name: true },
+        select: SAVED_MEAL_LITE_SELECT,
       });
       revalidatePath("/nutrition");
       return {
         ok: true,
         id: updated.id,
         name: updated.name,
+        meal: toSavedMealLite(updated),
         updated: true,
         message: `Updated “${updated.name}” — same name, replaced in place.`,
       };
@@ -126,13 +139,14 @@ export async function createSavedMealFromComposition(input: {
         ...(macros !== undefined && { macros: macros as Prisma.InputJsonValue }),
         defaultServings,
       },
-      select: { id: true, name: true },
+      select: SAVED_MEAL_LITE_SELECT,
     });
     revalidatePath("/nutrition");
     return {
       ok: true,
       id: created.id,
       name: created.name,
+      meal: toSavedMealLite(created),
       updated: false,
       message: `Saved “${created.name}” — it's in your Saved meals row now.`,
     };
