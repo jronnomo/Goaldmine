@@ -302,6 +302,7 @@ type LogNutritionInput = z.infer<typeof LogNutritionSchema>;
 type DbClient = Parameters<Parameters<ScopedClient['$transaction']>[0]>[0];
 
 import { safe, parseDateInput, errorResult, imageAndJsonResult } from "@/lib/mcp/tool-helpers";
+import { COACHING_RULES, COACHING_RULES_VERSION } from "@/lib/mcp/instructions";
 import { computeWeeklyRecap, resolveHighlight } from "@/lib/recap";
 import type { RecapTemplate } from "@/lib/recap";
 import { renderRecapCard, renderCompletionCard } from "@/lib/recap-render";
@@ -721,11 +722,31 @@ const parseCoachFeasibilityLocal = parseCoachFeasibility;
 // ----------------------------------------------------------------------------
 
 function registerReadTools(server: McpServer) {
+  // Full coaching manual. Lives in a tool because claude.ai truncates server
+  // `instructions` at ~4k chars (see instructions.ts change note 12). Static
+  // text: no DB access, no tenant data.
+  server.registerTool(
+    "get_coaching_rules",
+    {
+      title: "Get the full coaching manual",
+      description:
+        "Returns the complete Goaldmine coaching manual: critical-thinking principles, operating rules 1-15, session routing, project + career rhythms, and the goal-completion ceremony. Call it ONCE per session right after get_today_plan, before recommending any change or making any structural write, and follow it. The server instructions are only a short summary of it. `version` is a content hash: if it differs from the version named in the server instructions, the claude.ai connector is stale and the user should reconnect it.",
+      inputSchema: {},
+    },
+    async () =>
+      safe(async () => ({
+        version: COACHING_RULES_VERSION,
+        chars: COACHING_RULES.length,
+        rules: COACHING_RULES,
+      })),
+  );
+
   server.registerTool(
     "get_today_plan",
     {
       title: "Get today's plan",
       description:
+        "SESSION START: call this first, then get_coaching_rules once per session (the full coaching manual; the server instructions are only a summary). " +
         "Resolve today's workout, nutrition phase, mobility, baselines due, and any logged workouts. Combines the user's active plan rotation with per-day overrides. Returns full DayTemplate plus context. Also surfaces all active standing_rule notes (with lastAcknowledgedAt freshness) under `standingRules` so the coach sees persistent guidance at session start. Call acknowledge_standing_rule when you reference one in a turn so the freshness timestamp stays current. " +
         "AUTHORITATIVE TASK FIELDS: `todayTask` is one of 'workout' | 'rest' | 'baseline' | 'hike' | 'out_of_plan' — the single source of truth for what today actually is. `activeWorkout` is the session to do (null on baseline/hike/out_of_plan); `deferredWorkout` is the rotation session that stepped aside (non-null only on baseline/hike). On a baseline day the tests in `baselinesDue` ARE the session — do NOT prescribe `deferredWorkout` as today's work. For the full prescription regardless of deferral, read `activeWorkout ?? deferredWorkout`. `workoutDeferredForBaseline`/`workoutDeferredForHike` are deprecated booleans kept for one release (they equal todayTask === 'baseline'/'hike'). " +
         "Also surfaces plannedHikeToday (hike detail if planned today) and " +

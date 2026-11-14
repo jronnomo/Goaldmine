@@ -2222,4 +2222,33 @@ describe("program-shaped day — #283/#284 coverage", () => {
       expect((res as { isError?: boolean }).isError).toBe(true);
     });
   });
+
+  // ── get_coaching_rules ──────────────────────────────────────────────────────
+  // Static manual text (instructions.ts note 12): must never touch the DB, so
+  // no tenant row (and no private note) can reach its output. The manual
+  // itself NAMES note types (standing_rule etc.) as instructions, so the
+  // guard is "no DB call at all" plus a fixed payload surface, not a text grep.
+  describe("get_coaching_rules", () => {
+    it("issues no DB queries and returns only the static manual", async () => {
+      const { getDb } = await import("@/lib/db");
+      vi.mocked(getDb).mockClear();
+      mockFindMany.mockClear();
+      mockFindFirst.mockClear();
+      const handler = fakeServer.getHandler("get_coaching_rules");
+      const res = (await handler({})) as {
+        isError?: boolean;
+        content: Array<{ type: string; text: string }>;
+      };
+      expect(res.isError).not.toBe(true);
+      expect(vi.mocked(getDb)).not.toHaveBeenCalled();
+      expect(mockFindMany).not.toHaveBeenCalled();
+      expect(mockFindFirst).not.toHaveBeenCalled();
+      const payload = JSON.parse(res.content[0]!.text) as Record<string, unknown>;
+      expect(Object.keys(payload).sort()).toEqual(["chars", "rules", "version"]);
+      const { COACHING_RULES, COACHING_RULES_VERSION } = await import("@/lib/mcp/instructions");
+      expect(payload.rules).toBe(COACHING_RULES);
+      expect(payload.version).toBe(COACHING_RULES_VERSION);
+      expect(res.content[0]!.text).not.toContain("userId");
+    });
+  });
 });
