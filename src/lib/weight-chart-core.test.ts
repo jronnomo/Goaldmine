@@ -9,7 +9,9 @@ import { describe, it, expect } from "vitest";
 import {
   DAY_MS,
   buildWeightSeries,
+  buildXTicks,
   isoLabel,
+  niceYAxis,
   pickTicks,
   resolvePoints,
   spanDays,
@@ -190,5 +192,52 @@ describe("spanDays", () => {
 
   it("measures first-to-last, not reading count", () => {
     expect(spanDays(gappySeries())).toBeCloseTo(43.2, 5);
+  });
+});
+
+describe("buildXTicks", () => {
+  const span = (from: string, days: number) => {
+    const t = Date.parse(from);
+    return resolvePoints([
+      { date: new Date(t).toISOString(), weight: 159 },
+      { date: new Date(t + days * DAY_MS).toISOString(), weight: 160 },
+    ]);
+  };
+
+  it("uses true month starts on long spans", () => {
+    const ticks = buildXTicks(span("2026-05-03T12:00:00Z", 120));
+    expect(ticks.map((x) => x.label)).toEqual(["Jun", "Jul", "Aug"]);
+    expect(ticks[0]!.t).toBe(Date.UTC(2026, 5, 1));
+  });
+
+  it("keeps reading dates on short spans", () => {
+    expect(buildXTicks(span("2026-05-03T12:00:00Z", 20)).map((x) => x.label)).toEqual([
+      "May 3",
+      "May 23",
+    ]);
+  });
+
+  it("thins long histories without losing January, which carries its year", () => {
+    const ticks = buildXTicks(span("2026-05-03T12:00:00Z", 700));
+    expect(ticks.length).toBeLessThanOrEqual(8);
+    expect(ticks.map((x) => x.label)).toContain("Jan ’27");
+    expect(ticks.map((x) => x.label)).toContain("Jan ’28");
+  });
+
+  it("is empty for no readings", () => {
+    expect(buildXTicks([])).toEqual([]);
+  });
+});
+
+describe("niceYAxis", () => {
+  it("snaps to round steps that contain every value", () => {
+    expect(niceYAxis([154.6, 167.2])).toEqual({
+      domain: [150, 170],
+      ticks: [150, 155, 160, 165, 170],
+    });
+  });
+
+  it("gives a flat series a non-zero domain", () => {
+    expect(niceYAxis([160])).toEqual({ domain: [160, 161], ticks: [160, 161] });
   });
 });

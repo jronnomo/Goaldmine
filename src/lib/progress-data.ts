@@ -662,14 +662,16 @@ export async function getProgressPageData(now: Date = new Date()): Promise<Progr
   const weightTargetSpec = bodyOwner?.targets.find((t) => t.metric === "weightLb") ?? null;
   let bodyComposition: BodyCompositionModel | null = null;
   if (bodyOwner) {
-    // A2 fixed by construction: bounded-DESC scan reversed + a TRUE start.
-    const weightRowsDesc = table.measurements.filter((m) => m.weightLb !== null);
-    const recent = weightRowsDesc.slice(0, 180).reverse();
-    const trueStart = await db.measurement.findFirst({
-      where: { weightLb: { not: null } },
+    // Deliberately UNBOUNDED (not table.measurements, which is a capped scan):
+    // the chart offers an "All" range, and the Start tile must be the same
+    // reading the chart opens on. One small row per weigh-in.
+    const weighIns = await db.measurement.findMany({
+      where: { weightLb: { not: null }, date: { lte: endOfDay(now) } },
       orderBy: [{ date: "asc" }, { id: "asc" }],
       select: { date: true, weightLb: true },
     });
+    const firstWeighIn = weighIns[0] ?? null;
+    const lastWeighIn = weighIns.at(-1) ?? null;
     const labelFmt = new Intl.DateTimeFormat("en-US", {
       month: "short",
       day: "numeric",
@@ -680,12 +682,12 @@ export async function getProgressPageData(now: Date = new Date()): Promise<Progr
       .snapshot;
     const bfBreakdown = ownerSnapshot?.breakdown.find((b) => b.target.metric === "bodyFatPct");
     bodyComposition = {
-      weights: recent.map((m) => ({
+      weights: weighIns.map((m) => ({
         date: m.date.toISOString(),
         weight: m.weightLb!,
         label: labelFmt.format(m.date),
       })),
-      current: recent.length > 0 ? { value: recent.at(-1)!.weightLb!, date: recent.at(-1)!.date } : null,
+      current: lastWeighIn ? { value: lastWeighIn.weightLb!, date: lastWeighIn.date } : null,
       // The target rides as an OFF-SCALE footer marker, never a to-scale
       // reference line: a 143 lb target under 154–161 lb readings would double
       // the y-domain and squash the movement the chart exists to show.
@@ -696,7 +698,7 @@ export async function getProgressPageData(now: Date = new Date()): Promise<Progr
               direction: weightTargetSpec.direction === "increase" ? "increase" : "decrease",
             }
           : null,
-      start: trueStart ? { value: trueStart.weightLb!, date: trueStart.date } : null,
+      start: firstWeighIn ? { value: firstWeighIn.weightLb!, date: firstWeighIn.date } : null,
       bodyFat: bodyFatTarget
         ? {
             latest: latestBf ? { value: latestBf.bodyFatPct!, date: latestBf.date } : null,

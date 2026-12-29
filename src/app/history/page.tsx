@@ -18,26 +18,21 @@ export const dynamic = "force-dynamic";
 
 export default async function HistoryPage() {
   const db = await getDb();
-  const [workouts, measurements] = await Promise.all([
+  const [workouts, weighIns] = await Promise.all([
     db.workout.findMany({
       where: { status: { not: "planned" } },
       orderBy: { startedAt: "desc" },
       take: 50,
       include: { exercises: { select: { id: true } } },
     }),
-    // BOUNDED-DESC then reversed — audit A2, the same shape BodyCompositionCard
-    // uses. `orderBy: date asc` with a take bound returns the 90 OLDEST rows,
-    // so once the table passed 90 measurements this chart froze at the
-    // 90th-oldest date and could never advance again. Filtering weightLb in
-    // the query (rather than after the take) also means the bound buys 90
-    // actual chart points instead of 90 rows that may be waist-tape-only.
+    // Deliberately UNBOUNDED: the chart offers an "All" range, and any `take`
+    // here silently turns that into "the last N". One small row per weigh-in.
     db.measurement.findMany({
       where: { weightLb: { not: null } },
-      orderBy: [{ date: "desc" }, { id: "desc" }],
-      take: 90,
+      orderBy: [{ date: "asc" }, { id: "asc" }],
+      select: { date: true, weightLb: true },
     }),
   ]);
-  const weighIns = measurements.reverse();
 
   return (
     <div className="max-w-md mx-auto p-4 space-y-4">
