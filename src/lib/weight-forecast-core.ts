@@ -78,6 +78,8 @@ const KCAL_PER_LB_LEAN = 824;
 
 const BIG_DAY_THRESHOLD = 1.75;
 const BIG_DAY_FALLBACK = 2.2;
+const BAND_LOW = 0.2;
+const BAND_HIGH = 0.8;
 const DAYS_PER_MONTH = 30.4;
 const SMOOTH_HALF_WINDOW = 12;
 
@@ -173,6 +175,28 @@ export type BacktestSummary = {
   day5Mae: number | null;
   /** Actual progress over predicted progress from day 5, clamped. */
   paceRatios: number[];
+  /**
+   * Share of later weigh-ins inside the 20th-80th band of an ensemble built
+   * from the first 1 and first 5 days of each held-out run. Nominally 0.6.
+   */
+  day1Coverage: number | null;
+  day5Coverage: number | null;
+};
+
+/** Weigh-ins scored, and how many fell inside the band. */
+export type CoverageCount = {
+  weighIns: number;
+  /** Band of the draws alone. */
+  inside: number;
+  /** Band with single-weigh-in scale noise: the one projectForecast returns. */
+  insideWithNoise: number;
+};
+
+export type RunCoverage = {
+  startKey: string;
+  days: number;
+  day1: CoverageCount;
+  day5: CoverageCount;
 };
 
 export type ReasonCode =
@@ -239,6 +263,7 @@ export type DaysPerPoundStep = {
   bodyFatPct: number | null;
 };
 
+/** lo and hi say where a single weigh-in lands; mid is noise-free. */
 export type ForecastBand = { lo: number[]; mid: number[]; hi: number[] };
 
 export type GoalDays = { p20: number | null; p50: number | null; p80: number | null };
@@ -704,22 +729,256 @@ function topCells(weights: Float64Array, n: number): { index: number; weight: nu
   return top.map((index) => ({ index, weight: weights[index] / total }));
 }
 
+// ── Ensemble ─────────────────────────────────────────────────────────────────
+
+/** Leave-one-run-out ratios, or the default spread when there are too few. */
+const paceSet = (ratios: readonly number[]): readonly number[] =>
+  ratios.length >= MIN_PACE_RATIOS ? ratios : PACE_FALLBACK;
+
+/**
+ * Sample draws for one run, anchored on its first `observed` days, and roll
+ * each forward through `roll` (the intakes from the run's first day up to, not
+ * including, the as-of day). Draw states are those at the as-of day.
+ */
+function sampleDraws(
+  grid: Grid,
+  weights: Float64Array,
+  data: RunData,
+  observed: number,
+  roll: readonly number[],
+  w0: number,
+  compFor: CompositionFor,
+  paces: readonly number[],
+): ForecastDraw[] {
+  const cumulative = new Float64Array(weights.length);
+  let total = 0;
+  for (let i = 0; i < weights.length; i++) {
+    total += weights[i];
+    cumulative[i] = total;
+  }
+
+  const rand = mulberry32(SEED);
+  const initialByCell = new Map<number, InitialState>();
+  const draws: ForecastDraw[] = [];
+
+  for (let d = 0; d < DRAW_COUNT; d++) {
+    const u = rand() * total;
+    let lo = 0;
+    let hi = cumulative.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (cumulative[mid] < u) lo = mid + 1;
+      else hi = mid;
+    }
+    const cell = grid.cells[lo];
+    let x = initialByCell.get(lo);
+    if (!x) {
+      x = fitCell(data, cell, w0, compFor(FIT_C), observed);
+      initialByCell.set(lo, x);
+    }
+
+    // Correlated normal draw, redrawn until the transient part is not negative.
+    const l00 = Math.sqrt(x.cov00);
+    const l10 = x.cov01 / l00;
+    const l11 = Math.sqrt(Math.max(0, x.cov11 - l10 * l10));
+    let settled = x.settled;
+    let transient = -1;
+    for (let attempt = 0; attempt < 30 && transient < 0; attempt++) {
+      const [z0, z1] = gaussianPair(rand);
+      settled = x.settled + l00 * z0;
+      transient = x.transient + l10 * z0 + l11 * z1;
+    }
+    transient = Math.max(0, transient);
+
+    // Full factorial of pace ratio and partition constant.
+    const pace = paces[d % paces.length];
+    const c = DRAW_C[Math.floor(d / paces.length) % DRAW_C.length];
+
+    const start: SimulateParams = { ...cell, w0Lb: w0, settledLb: settled, transientLb: transient };
+    let endSettled = settled;
+    let endTransient = transient;
+    simulateInto(start, compFor(FIT_C), roll.length, (t) => roll[t], (_, f, g) => {
+      endSettled = f;
+      endTransient = g;
+    });
+
+    draws.push({
+      ...cell,
+      settledLb: round(endSettled, 3),
+      transientLb: round(endTransient, 3),
+      pace,
+      c,
+    });
+  }
+  return draws;
+}
+
+/** Scale-weight path of each draw from the as-of day. */
+function drawPaths(
+  draws: readonly ForecastDraw[],
+  w0: number,
+  compFor: CompositionFor,
+  days: number,
+  intakeAt: (day: number) => number,
+): Float64Array[] {
+  return draws.map((draw) => {
+    const path = new Float64Array(days + 1);
+    simulateInto(
+      { ...draw, w0Lb: w0, paceMultiplier: draw.pace },
+      compFor(draw.c),
+      days,
+      intakeAt,
+      (t, f, g) => {
+        path[t] = f + g;
+      },
+    );
+    return path;
+  });
+}
+
+// ── Weigh-in noise ───────────────────────────────────────────────────────────
+
+const CDF_LIMIT = 6;
+const CDF_STEP = 0.004;
+
+/** Standard normal CDF tabulated on [-6, 6]. */
+const NORMAL_CDF: Float64Array = (() => {
+  const n = Math.round((2 * CDF_LIMIT) / CDF_STEP) + 1;
+  const table = new Float64Array(n);
+  let sum = 0;
+  let previous = Math.exp(-0.5 * CDF_LIMIT * CDF_LIMIT);
+  for (let i = 1; i < n; i++) {
+    const z = -CDF_LIMIT + i * CDF_STEP;
+    const density = Math.exp(-0.5 * z * z);
+    sum += (previous + density) / 2;
+    table[i] = sum;
+    previous = density;
+  }
+  for (let i = 0; i < n; i++) table[i] /= sum;
+  return table;
+})();
+
+/**
+ * The q-quantile of "a draw picked at random plus normal weigh-in noise".
+ * Solved on the exact mixture rather than sampled, so it is deterministic and
+ * the band edge stays smooth from day to day. Newton, kept inside a bracket.
+ */
+function noisyQuantile(sorted: ArrayLike<number>, q: number, guess: number): number {
+  const n = sorted.length;
+  let low = sorted[0] - CDF_LIMIT * NOISE_SD;
+  let high = sorted[n - 1] + CDF_LIMIT * NOISE_SD;
+  let x = Math.min(high, Math.max(low, guess));
+  const last = NORMAL_CDF.length - 1;
+  for (let iteration = 0; iteration < 40; iteration++) {
+    let cdf = 0;
+    let slope = 0;
+    for (let i = 0; i < n; i++) {
+      const at = ((x - sorted[i]) / NOISE_SD + CDF_LIMIT) / CDF_STEP;
+      if (at <= 0) continue;
+      if (at >= last) {
+        cdf += 1;
+        continue;
+      }
+      const k = at | 0;
+      const rise = NORMAL_CDF[k + 1] - NORMAL_CDF[k];
+      cdf += NORMAL_CDF[k] + (at - k) * rise;
+      slope += rise;
+    }
+    const error = cdf / n - q;
+    if (error > 0) high = x;
+    else low = x;
+    const gradient = slope / (n * CDF_STEP * NOISE_SD);
+    let next = gradient > 0 ? x - error / gradient : NaN;
+    if (!(next > low && next < high)) next = (low + high) / 2;
+    if (Math.abs(next - x) < 0.001) return next;
+    x = next;
+  }
+  return x;
+}
+
+/** Median of the draws, with the 20th-80th range of where a weigh-in lands. */
+function toBand(paths: readonly Float64Array[]): ForecastBand {
+  const band: ForecastBand = { lo: [], mid: [], hi: [] };
+  const column = new Float64Array(paths.length);
+  let lo = 0;
+  let hi = 0;
+  for (let t = 0; t < paths[0].length; t++) {
+    for (let i = 0; i < paths.length; i++) column[i] = paths[i][t];
+    column.sort();
+    // Warm start from the previous day's edges.
+    lo = noisyQuantile(column, BAND_LOW, t === 0 ? quantile(column, BAND_LOW) : lo);
+    hi = noisyQuantile(column, BAND_HIGH, t === 0 ? quantile(column, BAND_HIGH) : hi);
+    const mid = quantile(column, 0.5);
+    band.lo.push(round(Math.min(lo, mid), 2));
+    band.mid.push(round(mid, 2));
+    band.hi.push(round(Math.max(hi, mid), 2));
+  }
+  return band;
+}
+
 // ── Back-test ────────────────────────────────────────────────────────────────
+
+/** Score one held-out run's later weigh-ins against its own ensemble. */
+function coverRun(
+  data: RunData,
+  grid: Grid,
+  weights: Float64Array,
+  observed: number,
+  w0: number,
+  compFor: CompositionFor,
+  paces: readonly number[],
+): CoverageCount {
+  const asOf = observed - 1;
+  const draws = sampleDraws(
+    grid, weights, data, observed, data.kcal.slice(0, asOf), w0, compFor, paces,
+  );
+  const ahead = data.kcal.length - 1 - asOf;
+  const paths = drawPaths(draws, w0, compFor, ahead, (t) => data.kcal[asOf + t]);
+
+  const count: CoverageCount = { weighIns: 0, inside: 0, insideWithNoise: 0 };
+  const column = new Float64Array(paths.length);
+  for (let t = 1; t <= ahead; t++) {
+    const w = data.weight[asOf + t];
+    if (w !== w) continue;
+    for (let i = 0; i < paths.length; i++) column[i] = paths[i][t];
+    column.sort();
+    const lo = quantile(column, BAND_LOW);
+    const hi = quantile(column, BAND_HIGH);
+    count.weighIns++;
+    if (w >= lo && w <= hi) count.inside++;
+    if (w >= noisyQuantile(column, BAND_LOW, lo) && w <= noisyQuantile(column, BAND_HIGH, hi)) {
+      count.insideWithNoise++;
+    }
+  }
+  return count;
+}
+
+const pooledCoverage = (counts: readonly CoverageCount[]): number | null => {
+  const total = counts.reduce((s, c) => s + c.weighIns, 0);
+  return total > 0 ? counts.reduce((s, c) => s + c.insideWithNoise, 0) / total : null;
+};
+
+type Backtest = {
+  summary: BacktestSummary;
+  /** `run` indexes the runs passed in. */
+  coverage: { run: number; day1: CoverageCount; day5: CoverageCount }[];
+};
 
 function backtestGrid(
   runs: readonly RunData[],
   grid: Grid,
   w0: number,
-  comp: Composition | null,
-): BacktestSummary {
+  compFor: CompositionFor,
+): Backtest {
+  const comp = compFor(FIT_C);
   const errors: { 1: number[]; 5: number[] } = { 1: [], 5: [] };
-  const paceRatios: number[] = [];
-  let held = 0;
+  const ratios: { run: number; ratio: number }[] = [];
+  const heldOut: number[] = [];
 
   runs.forEach((data, r) => {
     const n = data.kcal.length;
     if (n < MIN_BACKTEST_RUN_DAYS || runs.length < 2) return;
-    held++;
+    heldOut.push(r);
     const top = topCells(cellWeights(grid, r), BACKTEST_CELLS);
     for (const observed of [1, 5] as const) {
       const predicted = new Float64Array(n);
@@ -749,16 +1008,31 @@ function backtestGrid(
         if (predictedDrop < MIN_PACE_DROP_LB) continue; // too little movement to judge pace
         const actualDrop = anchor - mean(tail.map((j) => data.weight[j]));
         const ratio = actualDrop / predictedDrop;
-        paceRatios.push(round(Math.min(PACE_MAX, Math.max(PACE_MIN, ratio)), 3));
+        ratios.push({ run: r, ratio: round(Math.min(PACE_MAX, Math.max(PACE_MIN, ratio)), 3) });
       }
     }
   });
 
+  // Coverage needs every ratio first: each run's ensemble may only use the
+  // pace ratios of the other runs.
+  const coverage = heldOut.map((r) => {
+    const weights = cellWeights(grid, r);
+    const paces = paceSet(ratios.filter((x) => x.run !== r).map((x) => x.ratio));
+    const score = (observed: number) =>
+      coverRun(runs[r], grid, weights, observed, w0, compFor, paces);
+    return { run: r, day1: score(1), day5: score(5) };
+  });
+
   return {
-    runs: held,
-    day1Mae: errors[1].length > 0 ? mean(errors[1]) : null,
-    day5Mae: errors[5].length > 0 ? mean(errors[5]) : null,
-    paceRatios,
+    summary: {
+      runs: heldOut.length,
+      day1Mae: errors[1].length > 0 ? mean(errors[1]) : null,
+      day5Mae: errors[5].length > 0 ? mean(errors[5]) : null,
+      paceRatios: ratios.map((x) => x.ratio),
+      day1Coverage: pooledCoverage(coverage.map((c) => c.day1)),
+      day5Coverage: pooledCoverage(coverage.map((c) => c.day5)),
+    },
+    coverage,
   };
 }
 
@@ -785,11 +1059,30 @@ function prepare(points: readonly DailyPoint[], asOfKey: string | undefined): Pr
   };
 }
 
+function runBacktest(points: readonly DailyPoint[], opts: FitOptions) {
+  const prepared = prepare(points, opts.asOfKey);
+  const { data, w0 } = prepared;
+  const compFor = compositionCache(opts.reference ?? null);
+  return { prepared, ...backtestGrid(data, fitGrid(data, w0, compFor(FIT_C)), w0, compFor) };
+}
+
 /** Leave-one-run-out accuracy over runs of 9 days or more. */
 export function backtest(points: readonly DailyPoint[], opts: FitOptions = {}): BacktestSummary {
-  const { data, w0 } = prepare(points, opts.asOfKey);
-  const comp = opts.reference ? buildComposition(opts.reference, FIT_C) : null;
-  return backtestGrid(data, fitGrid(data, w0, comp), w0, comp);
+  return runBacktest(points, opts).summary;
+}
+
+/** Per-run band coverage behind BacktestSummary's day1/day5 figures. */
+export function bandCoverage(
+  points: readonly DailyPoint[],
+  opts: FitOptions = {},
+): RunCoverage[] {
+  const { prepared, coverage } = runBacktest(points, opts);
+  return coverage.map(({ run, day1, day5 }) => ({
+    startKey: prepared.detection.runs[run].startKey,
+    days: prepared.data[run].kcal.length,
+    day1,
+    day5,
+  }));
 }
 
 // ── Spikes ───────────────────────────────────────────────────────────────────
@@ -891,95 +1184,12 @@ function runSeries(
   });
 }
 
-/** Sample the ensemble and roll each draw forward to the as-of day. */
-function sampleDraws(
-  prepared: Prepared,
-  grid: Grid,
-  weights: Float64Array,
-  compFor: CompositionFor,
-  paceRatios: readonly number[],
-): ForecastDraw[] {
-  const { days, detection, data, w0 } = prepared;
-  const current = detection.current as DetectedRun;
-  const currentData = data[detection.runs.indexOf(current)];
-  const paces = paceRatios.length >= MIN_PACE_RATIOS ? paceRatios : PACE_FALLBACK;
-
-  // Intakes from the current run's first day up to (not including) the as-of day.
-  const rollDays = days.length - 1 - current.startIndex;
-  const fill = mean(currentData.kcal);
-  const roll = Array.from(
-    { length: rollDays },
-    (_, j) => days[current.startIndex + j].kcal ?? fill,
-  );
-
-  const cumulative = new Float64Array(weights.length);
-  let total = 0;
-  for (let i = 0; i < weights.length; i++) {
-    total += weights[i];
-    cumulative[i] = total;
-  }
-
-  const rand = mulberry32(SEED);
-  const initialByCell = new Map<number, InitialState>();
-  const draws: ForecastDraw[] = [];
-
-  for (let d = 0; d < DRAW_COUNT; d++) {
-    const u = rand() * total;
-    let lo = 0;
-    let hi = cumulative.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (cumulative[mid] < u) lo = mid + 1;
-      else hi = mid;
-    }
-    const cell = grid.cells[lo];
-    let x = initialByCell.get(lo);
-    if (!x) {
-      x = fitCell(currentData, cell, w0, compFor(FIT_C));
-      initialByCell.set(lo, x);
-    }
-
-    // Correlated normal draw, redrawn until the transient part is not negative.
-    const l00 = Math.sqrt(x.cov00);
-    const l10 = x.cov01 / l00;
-    const l11 = Math.sqrt(Math.max(0, x.cov11 - l10 * l10));
-    let settled = x.settled;
-    let transient = -1;
-    for (let attempt = 0; attempt < 30 && transient < 0; attempt++) {
-      const [z0, z1] = gaussianPair(rand);
-      settled = x.settled + l00 * z0;
-      transient = x.transient + l10 * z0 + l11 * z1;
-    }
-    transient = Math.max(0, transient);
-
-    // Full factorial of pace ratio and partition constant.
-    const pace = paces[d % paces.length];
-    const c = DRAW_C[Math.floor(d / paces.length) % DRAW_C.length];
-
-    const start: SimulateParams = { ...cell, w0Lb: w0, settledLb: settled, transientLb: transient };
-    let endSettled = settled;
-    let endTransient = transient;
-    simulateInto(start, compFor(FIT_C), roll.length, (t) => roll[t], (_, f, g) => {
-      endSettled = f;
-      endTransient = g;
-    });
-
-    draws.push({
-      ...cell,
-      settledLb: round(endSettled, 3),
-      transientLb: round(endTransient, 3),
-      pace,
-      c,
-    });
-  }
-  return draws;
-}
-
 function bigDayIntake(days: readonly DailyPoint[]): number {
   const logged = days.flatMap((d) => (d.kcal !== null ? [d.kcal] : []));
   const mid = median(logged);
   const big = logged.filter((k) => k > BIG_DAY_THRESHOLD * mid);
-  return Math.round(big.length > 0 ? mean(big) : BIG_DAY_FALLBACK * mid);
+  // Median again: one wild estimate day should not set the size of every big day.
+  return Math.round(big.length > 0 ? median(big) : BIG_DAY_FALLBACK * mid);
 }
 
 export function fitForecast(
@@ -995,8 +1205,20 @@ export function fitForecast(
   const compFor = compositionCache(reference);
   const grid = fitGrid(data, w0, compFor(FIT_C));
   const weights = cellWeights(grid);
-  const summary = backtestGrid(data, grid, w0, compFor(FIT_C));
-  const draws = sampleDraws(prepared, grid, weights, compFor, summary.paceRatios);
+  const { summary } = backtestGrid(data, grid, w0, compFor);
+
+  const current = prepared.detection.current as DetectedRun;
+  const currentData = data[prepared.detection.runs.indexOf(current)];
+  // Intakes from the current run's first day up to (not including) the as-of day.
+  const fill = mean(currentData.kcal);
+  const roll = Array.from(
+    { length: days.length - 1 - current.startIndex },
+    (_, j) => days[current.startIndex + j].kcal ?? fill,
+  );
+  const draws = sampleDraws(
+    grid, weights, currentData, currentData.kcal.length, roll, w0, compFor,
+    paceSet(summary.paceRatios),
+  );
   const runs = runSeries(prepared, grid, weights, compFor(FIT_C));
 
   const weighed = days.filter((d): d is DailyPoint & { weight: number } => d.weight !== null);
@@ -1032,36 +1254,16 @@ function isBigDay(t: number, perMonth: number): boolean {
 }
 
 function runEnsemble(fit: ForecastFit, dailyKcal: number, bigDaysPerMonth: number): Float64Array[] {
-  const compFor = compositionCache(fit.reference);
   const intakes = Float64Array.from({ length: HORIZON_DAYS }, (_, t) =>
     isBigDay(t + 1, bigDaysPerMonth) ? fit.bigDayKcal : dailyKcal,
   );
-  return fit.draws.map((draw) => {
-    const path = new Float64Array(HORIZON_DAYS + 1);
-    simulateInto(
-      { ...draw, w0Lb: fit.w0Lb, paceMultiplier: draw.pace },
-      compFor(draw.c),
-      HORIZON_DAYS,
-      (t) => intakes[t],
-      (t, f, g) => {
-        path[t] = f + g;
-      },
-    );
-    return path;
-  });
-}
-
-function toBand(paths: readonly Float64Array[]): ForecastBand {
-  const band: ForecastBand = { lo: [], mid: [], hi: [] };
-  const column = new Float64Array(paths.length);
-  for (let t = 0; t <= HORIZON_DAYS; t++) {
-    for (let i = 0; i < paths.length; i++) column[i] = paths[i][t];
-    column.sort();
-    band.lo.push(round(quantile(column, 0.2), 2));
-    band.mid.push(round(quantile(column, 0.5), 2));
-    band.hi.push(round(quantile(column, 0.8), 2));
-  }
-  return band;
+  return drawPaths(
+    fit.draws,
+    fit.w0Lb,
+    compositionCache(fit.reference),
+    HORIZON_DAYS,
+    (t) => intakes[t],
+  );
 }
 
 /**
@@ -1158,5 +1360,11 @@ export function projectForecast(fit: ForecastFit, opts: ProjectionOptions): Fore
 
 /** The median path from the fit's as-of day at a steady intake. */
 export function medianHeading(fit: ForecastFit, dailyKcal: number): number[] {
-  return toBand(runEnsemble(fit, dailyKcal, 0)).mid;
+  const paths = runEnsemble(fit, dailyKcal, 0);
+  const column = new Float64Array(paths.length);
+  return Array.from({ length: HORIZON_DAYS + 1 }, (_, t) => {
+    for (let i = 0; i < paths.length; i++) column[i] = paths[i][t];
+    column.sort();
+    return round(quantile(column, 0.5), 2);
+  });
 }

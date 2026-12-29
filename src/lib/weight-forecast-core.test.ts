@@ -7,6 +7,7 @@ import type { DailyPoint } from "@/lib/trends-core";
 import {
   HORIZON_DAYS,
   backtest,
+  bandCoverage,
   bodyFatAt,
   detectRuns,
   fitForecast,
@@ -247,6 +248,33 @@ describe("fitForecast", () => {
     expect(backtest(USER.points, { reference: REFERENCE })).toEqual(FIT.backtest);
   });
 
+  it("has a band that covers at least about the share of weigh-ins it claims", () => {
+    const { day1Coverage, day5Coverage } = FIT.backtest;
+    for (const share of [day1Coverage!, day5Coverage!]) {
+      expect(share).toBeGreaterThan(0.5);
+      expect(share).toBeLessThanOrEqual(1);
+    }
+    const runs = bandCoverage(USER.points, { reference: REFERENCE });
+    expect(runs).toHaveLength(FIT.backtest.runs);
+    const sum = (pick: (r: (typeof runs)[number]) => number) =>
+      runs.reduce((a, r) => a + pick(r), 0);
+    expect(sum((r) => r.day5.insideWithNoise) / sum((r) => r.day5.weighIns)).toBe(day5Coverage);
+    // Scale noise only ever widens the band.
+    expect(sum((r) => r.day5.insideWithNoise)).toBeGreaterThanOrEqual(sum((r) => r.day5.inside));
+  });
+
+  it("sizes a big eating day by the median, so one wild estimate is ignored", () => {
+    // Four 4000 kcal days, then one absurd one.
+    const points = USER.points.map((p, i) =>
+      [3, 9, 15, 21].includes(i)
+        ? { ...p, kcal: 4000 }
+        : i === 27
+          ? { ...p, kcal: 15000 }
+          : p,
+    );
+    expect(fitted(points).bigDayKcal).toBe(4000);
+  });
+
   it("splits each break's jump into stuck and transient weight", () => {
     expect(FIT.spikes).toHaveLength(RUN_LENGTHS.length - 1);
     for (const s of FIT.spikes) {
@@ -305,6 +333,17 @@ describe("fitForecast", () => {
 describe("projectForecast", () => {
   const goal = FIT.currentWeightLb - 14;
   const base = projectForecast(FIT, { goalWeightLb: goal, dailyKcal: DIET_KCAL });
+
+  it("draws band edges for a single weigh-in, without day-to-day jitter", () => {
+    // 1.3 lb of scale noise alone puts the 20th-80th range at least 2.1 lb wide.
+    for (let t = 0; t <= HORIZON_DAYS; t++) {
+      expect(base.band.hi[t] - base.band.lo[t]).toBeGreaterThan(2.1);
+    }
+    for (let t = 30; t < HORIZON_DAYS; t++) {
+      expect(Math.abs(base.band.lo[t + 1] - base.band.lo[t])).toBeLessThan(0.5);
+      expect(Math.abs(base.band.hi[t + 1] - base.band.hi[t])).toBeLessThan(0.5);
+    }
+  });
 
   it("returns an ordered band and goal days over the horizon", () => {
     expect(base.band.mid).toHaveLength(HORIZON_DAYS + 1);
