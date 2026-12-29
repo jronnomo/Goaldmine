@@ -159,5 +159,16 @@ Resolved by UX research; recorded there.
 ## 10. Test plan
 Unit suites beside source; MCP curl for all four tools on the dev database; touch test at 390 and 375 px in both themes; iOS Simulator Safari look.
 
+## 10b. Amendments made during the build
+These win over the sections above.
+- Band edges (lo, hi) include single-weigh-in noise, because daily weigh-ins are compared against them. The middle line and goal days do not.
+- One usable run is enough (not 3), so steady loggers qualify. The start is the latest weigh-in on the as-of day or up to 3 days before.
+- The initial settled weight is solved to agree with the path. The run-minimum shortcut in 3.1 failed on long runs.
+- Learning uses at most the latest 400 days. Big-day intake is the median, not the mean, of big days.
+- Saved milestones store their own date windows. Date labels carry a year when it differs from today's.
+- "After a break" status needs a real lapse in logging; a jump alone does not count.
+- The form updates live, with no Preview button. Now and Forecast ranges show week blocks.
+- Production order: migrate the production database, then merge and push, then reconnect the connector.
+
 ## 11. Appendix
 Research: Hall 2007 (PMC2376748), Hall 2008 (PMC2376744), Roth 2022 (10.1007/s00421-022-04896-5), Müller 2015 (PMID 26399868), Alpert 2005 (PMID 15615615; a single theoretical source, treated as one scenario), Mitchell 2018 (PMID 29490578).
