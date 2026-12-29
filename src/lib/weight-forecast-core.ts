@@ -26,6 +26,8 @@ export const ENGINE_VERSION = "1.0.0";
 // ── Constants ────────────────────────────────────────────────────────────────
 
 export const HORIZON_DAYS = 540;
+/** fitForecast learns from at most this many days up to the as-of day. */
+export const FIT_WINDOW_DAYS = 400;
 export const DRAW_COUNT = 400;
 export const MIN_RUNS = 1;
 export const MIN_WEIGH_IN_DAYS = 30;
@@ -148,7 +150,7 @@ export type RunSeries = {
   startKey: string;
   endKey: string;
   current: boolean;
-  /** Offset of the run's first day in the input grid. */
+  /** Offset of the run's first day in the input grid (not the fit window). */
   startIndex: number;
   settled: number[];
   transient: number[];
@@ -213,6 +215,11 @@ export type FitOptions = {
   /** Only data up to and including this day is used. Default: the last point. */
   asOfKey?: string;
   reference?: BodyFatReference | null;
+  /**
+   * Default true. False skips everything a projection does not need: the
+   * back-test misses and band coverage come back null. Same draws either way.
+   */
+  summary?: boolean;
 };
 
 export type ForecastFit = {
@@ -586,10 +593,39 @@ function transientPaths(
   return { added, decay };
 }
 
-/** Linear least squares for (F0, G0) given the simulated offsets. */
+/** The settled path at a base start weight, and its change per extra lb of start. */
+type AnchoredPath = { base: number; path: Float64Array; slope: Float64Array };
+
+/** How far apart the two paths behind the slope are: a typical run's drop. */
+const ANCHOR_STEP_LB = 8;
+
+function anchoredPath(
+  kcal: readonly number[],
+  cell: { ks: number; cap: number; maintenanceKcal: number },
+  base: number,
+  w0: number,
+  comp: Composition | null,
+): AnchoredPath {
+  const path = settledPath(kcal, cell, base, w0, comp);
+  const slope = settledPath(kcal, cell, base + ANCHOR_STEP_LB, w0, comp);
+  for (let j = 0; j < slope.length; j++) slope[j] = (slope[j] - path[j]) / ANCHOR_STEP_LB;
+  return { base, path, slope };
+}
+
+const lowestOf = (weight: readonly number[], observed: number): number =>
+  weight.slice(0, observed).reduce((m, w) => (w === w && w < m ? w : m), Infinity);
+
+/**
+ * Linear least squares for (F0, G0) given the simulated offsets.
+ *
+ * The settled path depends on the start weight being solved for. Starting it at
+ * the run's lowest weigh-in is fine for a few weeks but several lb out over
+ * months, so the path is taken as linear in the start and solved for the
+ * self-consistent one: the F0 that comes out is the F0 the path started from.
+ */
 function solveInitial(
   weight: readonly number[],
-  path: Float64Array,
+  { base, path, slope }: AnchoredPath,
   added: Float64Array,
   decay: Float64Array,
   observed: number,
@@ -602,27 +638,45 @@ function solveInitial(
   let sy = 0;
   let sgy = 0;
   let syy = 0;
+  let sd = 0;
+  let sgd = 0;
+  let syd = 0;
+  let sdd = 0;
   for (let j = 0; j < observed; j++) {
     const w = weight[j];
     if (w !== w) continue; // NaN: no weigh-in
     const y = w - path[j] - added[j];
     const g = decay[j];
+    const d = slope[j];
     n++;
     sg += g;
     sgg += g * g;
     sy += y;
     sgy += g * y;
     syy += y * y;
+    sd += d;
+    sgd += g * d;
+    syd += y * d;
+    sdd += d * d;
   }
   const a00 = n * noise;
   const a01 = sg * noise;
   const a11 = sgg * noise + prior;
-  const b0 = sy * noise;
-  const b1 = sgy * noise + TRANSIENT_PRIOR_MEAN * prior;
   const det = a00 * a11 - a01 * a01;
+  const priorB = TRANSIENT_PRIOR_MEAN * prior;
+
+  // With the path started at base + shift the observations become y - shift*d,
+  // so F0 is linear in shift; pick the shift where F0 = base + shift.
+  const atZero = (a11 * sy * noise - a01 * (sgy * noise + priorB)) / det;
+  const perShift = (a11 * sd * noise - a01 * sgd * noise) / det;
+  const shift = (atZero - base) / Math.max(0.05, 1 + perShift);
+
+  const b0 = (sy - shift * sd) * noise;
+  const b1 = (sgy - shift * sgd) * noise + priorB;
   const x0 = (a11 * b0 - a01 * b1) / det;
   const x1 = (a00 * b1 - a01 * b0) / det;
-  const constant = syy * noise + TRANSIENT_PRIOR_MEAN * TRANSIENT_PRIOR_MEAN * prior;
+  const squares = syy - 2 * shift * syd + shift * shift * sdd;
+  const constant = squares * noise + TRANSIENT_PRIOR_MEAN * priorB;
   return {
     settled: x0,
     transient: x1,
@@ -633,32 +687,6 @@ function solveInitial(
   };
 }
 
-const lowestOf = (weight: readonly number[], observed: number): number =>
-  weight.slice(0, observed).reduce((m, w) => (w === w && w < m ? w : m), Infinity);
-
-/**
- * The settled path depends on where it starts, which is itself being solved
- * for. Starting it at the run's lowest weigh-in is fine for a few weeks but
- * several lb out over months, so solve for the self-consistent start: the fit
- * is near-linear in it, and one secant step lands on it.
- */
-function solveAnchored(
-  data: RunData,
-  firstPath: Float64Array,
-  firstBase: number,
-  pathFrom: (base: number) => Float64Array,
-  added: Float64Array,
-  decay: Float64Array,
-  observed: number,
-): InitialState {
-  const first = solveInitial(data.weight, firstPath, added, decay, observed);
-  const base = first.settled;
-  const second = solveInitial(data.weight, pathFrom(base), added, decay, observed);
-  const slope = base === firstBase ? 0 : (second.settled - base) / (base - firstBase);
-  const next = base + (second.settled - base) / (1 - Math.min(0.95, Math.max(0, slope)));
-  return solveInitial(data.weight, pathFrom(next), added, decay, observed);
-}
-
 /** Fit one cell to the first `observed` days of a run. */
 function fitCell(
   data: RunData,
@@ -667,10 +695,9 @@ function fitCell(
   comp: Composition | null,
   observed: number = data.kcal.length,
 ): InitialState {
-  const lowest = lowestOf(data.weight, observed);
-  const pathFrom = (base: number) => settledPath(data.kcal, cell, base, w0, comp);
+  const path = anchoredPath(data.kcal, cell, lowestOf(data.weight, observed), w0, comp);
   const { added, decay } = transientPaths(data.kcal, cell.rho, cell.gain, cell.maintenanceKcal);
-  return solveAnchored(data, pathFrom(lowest), lowest, pathFrom, added, decay, observed);
+  return solveInitial(data.weight, path, added, decay, observed);
 }
 
 type Grid = {
@@ -720,13 +747,10 @@ function fitGrid(runs: readonly RunData[], w0: number, comp: Composition | null)
           .map((c) => transientPaths(data.kcal, c.rho, c.gain, c.maintenanceKcal));
         transients.set(head.maintenanceKcal, paths);
       }
-      const path = settledPath(data.kcal, head, base, w0, comp);
-      const pathFrom = (b: number) => settledPath(data.kcal, head, b, w0, comp);
+      const path = anchoredPath(data.kcal, head, base, w0, comp);
       for (let i = 0; i < block; i++) {
         const { added, decay } = paths[i];
-        out[start + i] = solveAnchored(
-          data, path, base, pathFrom, added, decay, data.kcal.length,
-        ).cost;
+        out[start + i] = solveInitial(data.weight, path, added, decay, data.kcal.length).cost;
       }
     }
     return out;
@@ -1003,6 +1027,7 @@ function backtestGrid(
   w0: number,
   compFor: CompositionFor,
   usable: readonly boolean[],
+  full: boolean,
 ): Backtest {
   const comp = compFor(FIT_C);
   const errors: { 1: number[]; 5: number[] } = { 1: [], 5: [] };
@@ -1015,7 +1040,7 @@ function backtestGrid(
     if (n < MIN_BACKTEST_RUN_DAYS || !usable.some((u, other) => u && other !== r)) return;
     heldOut.push(r);
     const top = topCells(cellWeights(grid, r), BACKTEST_CELLS);
-    for (const observed of [1, 5] as const) {
+    for (const observed of full ? ([1, 5] as const) : ([5] as const)) {
       const predicted = new Float64Array(n);
       for (const { index, weight } of top) {
         const cell = grid.cells[index];
@@ -1026,7 +1051,7 @@ function backtestGrid(
           predicted[j] += weight * (x.settled + path[j] + added[j] + x.transient * decay[j]);
         }
       }
-      for (let j = observed; j < n; j++) {
+      for (let j = observed; full && j < n; j++) {
         if (data.weight[j] === data.weight[j]) {
           errors[observed].push(Math.abs(predicted[j] - data.weight[j]));
         }
@@ -1050,7 +1075,7 @@ function backtestGrid(
 
   // Coverage needs every ratio first: each run's ensemble may only use the
   // pace ratios of the other runs.
-  const coverage = heldOut.map((r) => {
+  const coverage = (full ? heldOut : []).map((r) => {
     const weights = cellWeights(grid, r);
     const paces = paceSet(ratios.filter((x) => x.run !== r).map((x) => x.ratio));
     const score = (observed: number) =>
@@ -1094,13 +1119,20 @@ function prepare(points: readonly DailyPoint[], asOfKey: string | undefined): Pr
   };
 }
 
+/** The last FIT_WINDOW_DAYS days up to the as-of day, and what came before. */
+function fitWindow(points: readonly DailyPoint[], asOfKey: string | undefined) {
+  const all = upToDay(points, asOfKey);
+  const offset = Math.max(0, all.length - FIT_WINDOW_DAYS);
+  return { all, offset, recent: all.slice(offset) };
+}
+
 function runBacktest(points: readonly DailyPoint[], opts: FitOptions) {
-  const prepared = prepare(points, opts.asOfKey);
+  const prepared = prepare(fitWindow(points, opts.asOfKey).recent, undefined);
   const { data, w0 } = prepared;
   const compFor = compositionCache(opts.reference ?? null);
   const usable = prepared.detection.runs.map((r) => r.usable);
   const grid = fitGrid(data, w0, compFor(FIT_C));
-  return { prepared, ...backtestGrid(data, grid, w0, compFor, usable) };
+  return { prepared, ...backtestGrid(data, grid, w0, compFor, usable, true) };
 }
 
 /** Leave-one-run-out accuracy over runs of 9 days or more. */
@@ -1246,7 +1278,8 @@ export function fitForecast(
   points: readonly DailyPoint[],
   opts: FitOptions = {},
 ): ForecastFitResult {
-  const prepared = prepare(points, opts.asOfKey);
+  const { all, offset, recent } = fitWindow(points, opts.asOfKey);
+  const prepared = prepare(recent, undefined);
   const reasons = missingData(prepared);
   if (reasons.length > 0) return { ok: false, engineVersion: ENGINE_VERSION, reasons };
 
@@ -1256,7 +1289,8 @@ export function fitForecast(
   const grid = fitGrid(data, w0, compFor(FIT_C));
   const weights = cellWeights(grid);
   const usable = prepared.detection.runs.map((r) => r.usable);
-  const { summary } = backtestGrid(data, grid, w0, compFor, usable);
+  const full = opts.summary ?? true;
+  const { summary } = backtestGrid(data, grid, w0, compFor, usable, full);
 
   const current = prepared.detection.current as DetectedRun;
   const currentData = data[prepared.detection.runs.indexOf(current)];
@@ -1270,9 +1304,15 @@ export function fitForecast(
     grid, weights, currentData, currentData.kcal.length, roll, w0, compFor,
     paceSet(summary.paceRatios),
   );
-  const runs = runSeries(prepared, grid, weights, compFor(FIT_C));
+  const runs = runSeries(prepared, grid, weights, compFor(FIT_C)).map((run) => ({
+    ...run,
+    startIndex: run.startIndex + offset,
+  }));
+  // A run cut by the window edge did not begin with a break.
+  const cut = offset > 0 ? offset + recent.findIndex((d) => d.weight !== null) : -1;
 
-  const weighIns = days.flatMap((d) => (d.weight !== null ? [d.weight] : []));
+  // The lowest weight ever logged, not just within the window.
+  const weighIns = all.flatMap((d) => (d.weight !== null ? [d.weight] : []));
   const start = startPoint(days) as StartPoint; // checked by missingData
   const sorted = (pick: (d: ForecastDraw) => number) => draws.map(pick).sort((a, b) => a - b);
 
@@ -1285,12 +1325,12 @@ export function fitForecast(
     currentWeightKey: start.dateKey,
     settledNowLb: round(quantile(sorted((d) => d.settledLb), 0.5), 2),
     transientNowLb: round(quantile(sorted((d) => d.transientLb), 0.5), 2),
-    lowestWeightLb: Math.min(...weighIns),
+    lowestWeightLb: weighIns.reduce((m, w) => Math.min(m, w), Infinity),
     bigDayKcal: bigDayIntake(days),
     reference,
     draws,
     runs,
-    spikes: spikeBreakdown(days, runs),
+    spikes: spikeBreakdown(all, runs.filter((run) => run.startIndex !== cut)),
     backtest: summary,
   };
 }
@@ -1410,8 +1450,12 @@ export function projectForecast(fit: ForecastFit, opts: ProjectionOptions): Fore
 }
 
 /** The median path from the fit's as-of day at a steady intake. */
-export function medianHeading(fit: ForecastFit, dailyKcal: number): number[] {
-  const paths = runEnsemble(fit, dailyKcal, 0);
+export function medianHeading(
+  fit: ForecastFit,
+  dailyKcal: number,
+  bigDaysPerMonth = 0,
+): number[] {
+  const paths = runEnsemble(fit, dailyKcal, bigDaysPerMonth);
   const column = new Float64Array(paths.length);
   return Array.from({ length: HORIZON_DAYS + 1 }, (_, t) => {
     for (let i = 0; i < paths.length; i++) column[i] = paths[i][t];

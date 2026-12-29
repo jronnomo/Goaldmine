@@ -45,6 +45,7 @@ import {
   spanDays,
   type WeightPoint,
 } from "@/lib/weight-chart-core";
+import type { WeightForecastOverlay } from "@/lib/forecast-types";
 
 export type Point = WeightPoint;
 
@@ -144,6 +145,8 @@ export function WeightChart({
   units?: string;
   /** Off when the host card already shows its own summary tiles. */
   headline?: boolean;
+  /** Saved forecast to draw over the weigh-ins. Not drawn yet. */
+  forecast?: WeightForecastOverlay | null;
 }) {
   // Recharts' 1500ms mount animation ran under prefers-reduced-motion.
   // useSyncExternalStore server snapshot is false → hydration-clean.
