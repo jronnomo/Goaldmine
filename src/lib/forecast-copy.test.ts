@@ -4,7 +4,14 @@
 import { describe, it, expect } from "vitest";
 import {
   LEGEND,
+  PAGE,
   READOUT,
+  SPIKES,
+  TRUST,
+  backtestLines,
+  goalSentence,
+  linkTitle,
+  windowText,
   STRETCH_HELP,
   UI,
   cautionsFor,
@@ -76,6 +83,20 @@ function everyString(): string[] {
   for (const v of Object.values(UI)) {
     out.push(typeof v === "string" ? v : (v as (a: string, b: number) => string)("Mar 9", 3));
   }
+  for (const v of Object.values(PAGE)) {
+    out.push(typeof v === "string" ? v : (v as (...a: number[]) => string)(3, 1900, 2, 4));
+  }
+  const spike = { startKey: "2031-03-09", startLabel: "Mar 9", jumpLb: 4.2, stuckLb: 1, transientLb: 3.2, daysBack: null, current: true };
+  out.push(SPIKES.title, SPIKES.help, SPIKES.heading(spike), SPIKES.back(spike), SPIKES.stayed(1), SPIKES.water(3.2));
+  out.push(TRUST.title, ...TRUST.points, ...TRUST.research.map((r) => `${r.name} ${r.note}`));
+  out.push(...backtestLines({ runs: 3, day1Mae: 1.44, day5Mae: 1.1, paceRatios: [], day1Coverage: 0.7, day5Coverage: 0.74 }));
+  for (const p20 of ["Mar 9", null]) {
+    for (const p80 of ["Jun 2", null]) {
+      const w = { p20, p50: p20, p80: p20 === null ? null : p80 };
+      out.push(windowText(w), goalSentence(175, w));
+    }
+  }
+  for (const kind of keys(KINDS)) out.push(linkTitle(status(kind)));
   return out;
 }
 
@@ -99,6 +120,18 @@ describe("forecast copy", () => {
     expect(cautionsFor({ notes: ["not_reached"], goalWeightLb: 175, levelOffLb: 181.25 })).toEqual([
       "At this intake the middle of the range doesn't reach 175 lb within 18 months. It is near 181.3 lb by then.",
     ]);
+  });
+
+  it("keeps goal titles general on the chart link, which has no goal weight", () => {
+    expect(linkTitle(status("goal_reached"))).toBe("You reached your goal");
+    expect(linkTitle(status("first_at_goal"))).not.toMatch(/0 lb/);
+  });
+
+  it("gives a window, never only the middle date", () => {
+    expect(goalSentence(175, { p20: "Mar 9", p50: "Apr 1", p80: "Jun 2" })).toBe(
+      "6 in 10 simulated futures reach 175 lb between Mar 9 and Jun 2.",
+    );
+    expect(windowText({ p20: "Mar 9", p50: null, p80: null })).toContain("if at all");
   });
 
   it("shows the year it is given when a saved label crosses New Year", () => {
