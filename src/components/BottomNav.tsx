@@ -51,16 +51,17 @@ const TABS: Tab[] = [
     type: "link",
     href: "/progress",
     label: "Progress",
-    // Progress active for /progress, /baselines, /recap, /compare, and
-    // /trends — the latter three are kinship routes (progress-comparison
-    // views) that live under MoreSheet but light Progress, not More
+    // Progress active for /progress, /baselines, /recap, /compare, /trends
+    // and /forecast — the latter four are kinship routes (progress views)
+    // that live under MoreSheet but light Progress, not More
     // (PRD-249 §1.3; /trends per PRD-g1 §5.2).
     match: (p) =>
       p.startsWith("/progress") ||
       p.startsWith("/baselines") ||
       p.startsWith("/recap") ||
       p.startsWith("/compare") ||
-      p.startsWith("/trends"),
+      p.startsWith("/trends") ||
+      p.startsWith("/forecast"),
   },
   {
     type: "sheet",
@@ -73,9 +74,9 @@ const TABS: Tab[] = [
 // routes are More's own home-menu destinations, so the tab should look "lit"
 // even though the sheet itself is closed. This is deliberately NOT a shared
 // constant with MoreSheet.tsx's navRows (src/components/MoreSheet.tsx:98-147)
-// — navRows also includes /recap, /compare and /trends, which light Progress
+// — navRows also includes /recap, /compare, /trends and /forecast, which light Progress
 // instead (kinship mapping above), so "subset of navRows" isn't a clean
-// relationship. Mirrors navRows MINUS /recap, /compare and /trends. If
+// relationship. Mirrors navRows MINUS /recap, /compare, /trends and /forecast. If
 // MoreSheet's destinations change, update this list to match.
 // Deliberately excluded (not More destinations): /settings, /stats, /import,
 // /workouts/[id].

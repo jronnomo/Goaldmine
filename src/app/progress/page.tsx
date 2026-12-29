@@ -40,6 +40,7 @@ import { NextReadings } from "@/components/progress/NextReadings";
 import { RecordsFeed } from "@/components/progress/RecordsFeed";
 import { SeamStrip } from "@/components/progress/SeamStrip";
 import { SectionRule } from "@/components/progress/SectionRule";
+import { loadForecastChartSlot } from "@/lib/forecast-data";
 import { getProgressPageData, manifestKeys } from "@/lib/progress-data";
 
 export const dynamic = "force-dynamic";
@@ -47,6 +48,8 @@ export const dynamic = "force-dynamic";
 export default async function ProgressPage() {
   const data = await getProgressPageData();
   const keys = new Set(manifestKeys(data));
+  // The weight chart gets the saved forecast; no card, nothing to load.
+  const forecast = data.bodyComposition ? await loadForecastChartSlot("all") : undefined;
 
   // Anchor chips for the sections that actually render (44px targets —
   // ⚑ UXR-PROG-55; non-sticky, scrolls away — UXR-PROG-54).
@@ -158,7 +161,7 @@ export default async function ProgressPage() {
       )}
 
       {/* 12 · body-composition — the page's ONLY Recharts (G3, per-goal owner). */}
-      {data.bodyComposition && <BodyCompositionCard model={data.bodyComposition} />}
+      {data.bodyComposition && <BodyCompositionCard model={data.bodyComposition} forecast={forecast} />}
 
       {/* 13 · metrics lid — measured count digest, text-only body (R21). */}
       <MetricsLid metrics={data.metrics} />
