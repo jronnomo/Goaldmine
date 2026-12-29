@@ -139,3 +139,11 @@ describe("forecast copy", () => {
     expect(UI.replaceNote("Dec 29")).toContain("Dec 29");
   });
 });
+
+describe("the above-repeated status", () => {
+  it("mentions the heading line only when there is one", () => {
+    const s = status("above_repeated");
+    expect(statusCopy(s, { goalLb: 175, kcal: 1900, heading: true }).body).toContain("heading line");
+    expect(statusCopy(s, { goalLb: 175, kcal: 1900, heading: false }).body).not.toMatch(/heading/i);
+  });
+});

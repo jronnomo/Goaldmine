@@ -6,6 +6,9 @@ import type {
 
 export const fmtLb = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
 
+export const noFatMessage = (weightLb: number) =>
+  `That body fat reading would leave almost no body fat at ${fmtLb(weightLb)} lb. Check the reading, the weight it was taken at, and your goal.`;
+
 export const LEGEND = { weighIns: "weigh-ins", band: "likely range", avg: "7-day avg (runs a few days behind)", heading: "heading" } as const;
 export const READOUT = {
   today: "Today", noWeighIn: "no weigh-in", notLogged: "not logged yet", range: "range",
@@ -20,7 +23,10 @@ export const weekLabel = (n: number) => `Week ${n}`;
 export type StatusIcon = "check" | "target" | "ring_dashed" | "pause" | "dot" | "up" | "down";
 export type StatusCopy = { title: string; body: string; icon: StatusIcon; tone: "success" | "accent" | "muted" | "foreground"; extra: string[] };
 
-export function statusCopy(s: ForecastStatus, c: { goalLb: number; kcal: number }): StatusCopy {
+export function statusCopy(
+  s: ForecastStatus,
+  c: { goalLb: number; kcal: number; heading?: boolean },
+): StatusCopy {
   const l = s.latest;
   const w = l ? fmtLb(l.weightLb) : "";
   const range = l ? `${fmtLb(l.lo)} to ${fmtLb(l.hi)}` : "";
@@ -42,7 +48,7 @@ export function statusCopy(s: ForecastStatus, c: { goalLb: number; kcal: number 
       (l?.position ? ` Your last one was ${l.position} its range.` : ""), "ring_dashed", "muted");
     case "inside": return mk("Inside the range today", `${w} lb. The range is ${range}.`, "dot", "accent");
     case "above": return mk("Above the range today", `${w} lb, ${fmtLb(l!.weightLb - l!.hi)} lb over. Some weigh-ins are expected to land outside, and one day is often water or food.`, "up", "foreground");
-    case "above_repeated": return mk("Above the range lately", `${s.streak} weigh-ins in a row. The heading line shows where you're going now; a new forecast can use it.`, "up", "foreground");
+    case "above_repeated": return mk("Above the range lately", `${s.streak} weigh-ins in a row. ${c.heading ? "The heading line shows where you're going now; a new forecast can use it." : "A new forecast can start from where you are now."}`, "up", "foreground");
     case "below": return mk("Below the range today", `${w} lb, ${fmtLb(l!.lo - l!.weightLb)} lb under. Some weigh-ins are expected to land outside, and one low day is often water.`, "down", "foreground");
     case "below_repeated": return mk("Losing faster than forecast", `${s.streak} weigh-ins in a row. Faster isn't always better. Check you're eating at least the ${c.kcal.toLocaleString("en-US")} you planned.`, "down", "foreground");
   }

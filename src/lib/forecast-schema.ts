@@ -8,7 +8,7 @@ const int = (range: readonly [number, number]) => z.number().int().min(range[0])
 /** Raw shape for ForecastRequest. Cross-field rules live in normalizeInputs. */
 export const ForecastShape = {
   goalWeightLb: num(LIMITS.goalWeightLb).describe("Goal body weight in lb."),
-  dailyKcal: int(LIMITS.dailyKcal).optional().describe("Planned calories per day. Or give all three macros."),
+  dailyKcal: int(LIMITS.dailyKcal).optional().describe("Planned calories per day. Or give all three macros; if both, they must agree within 5%."),
   proteinG: int(LIMITS.macroG).optional().describe("Planned protein, grams per day."),
   carbsG: int(LIMITS.macroG).optional().describe("Planned carbs, grams per day."),
   fatG: int(LIMITS.macroG).optional().describe("Planned fat, grams per day."),
@@ -26,10 +26,30 @@ export const ForecastRequestSchema = z.object({
 
 const invalid = (message: string) => new ForecastError("invalid_input", message);
 
+/** How far planned calories may sit from what the macros add up to. */
+const MACRO_TOLERANCE = 0.05;
+
+/** 2031-11-31 parses (as Dec 1) but does not come back as itself. */
+function isRealDate(key: string): boolean {
+  const t = Date.parse(`${key}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === key;
+}
+
 /** Resolves calories and the body fat reference; throws invalid_input. */
 export function normalizeInputs(req: ForecastRequest): ForecastInputs {
   const { proteinG = null, carbsG = null, fatG = null } = req;
+  if (req.asOf !== undefined && !isRealDate(req.asOf)) {
+    throw invalid(`${req.asOf} isn't a real date. Use a day that exists, as yyyy-mm-dd.`);
+  }
   let dailyKcal = req.dailyKcal;
+  if (dailyKcal !== undefined && proteinG !== null && carbsG !== null && fatG !== null) {
+    const fromMacros = Math.round(4 * proteinG + 4 * carbsG + 9 * fatG);
+    if (Math.abs(fromMacros - dailyKcal) > MACRO_TOLERANCE * dailyKcal) {
+      throw invalid(
+        `Daily calories say ${dailyKcal}, but the macros add up to ${fromMacros}. Send one, or make them agree within 5%.`,
+      );
+    }
+  }
   if (dailyKcal === undefined) {
     if (proteinG === null || carbsG === null || fatG === null) {
       throw invalid("Give daily calories, or all of protein, carbs and fat.");

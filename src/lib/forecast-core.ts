@@ -12,7 +12,7 @@ import {
   type ForecastProjection,
 } from "@/lib/weight-forecast-core";
 import { loadHistory } from "@/lib/forecast-data";
-import { buildOutlook, normalizeMilestones } from "@/lib/forecast-outlook";
+import { buildOutlook, normalizeMilestones, referenceError } from "@/lib/forecast-outlook";
 import { normalizeInputs } from "@/lib/forecast-schema";
 import {
   ForecastError,
@@ -88,6 +88,9 @@ export async function prepareForecast(
       startWeightLb: sp.weightLb,
     });
   }
+
+  const noFat = referenceError(inputs.reference, [sp.weightLb, inputs.goalWeightLb]);
+  if (noFat) throw new ForecastError("invalid_input", noFat);
 
   const projection = projectForecast(fit, inputs);
   const milestones = normalizeMilestones(req.milestones, sp.weightLb, inputs.goalWeightLb).map((lb) => ({

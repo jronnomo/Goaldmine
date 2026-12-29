@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { computeStatus } from "@/lib/forecast-status";
+import { computeStatus, lapsedRecently } from "@/lib/forecast-status";
+import type { DailyPoint } from "@/lib/trends-core";
 import type { ForecastHistory } from "@/lib/forecast-types";
 
 const flat = (v: number) => Array.from({ length: 541 }, () => v);
@@ -27,7 +28,7 @@ function status(
     createdIndex: o.created ?? o.start ?? 10,
     goalWeightLb: o.goal ?? 180,
     band,
-    brokeSinceStart: o.broke ?? false,
+    lapsed: o.broke ?? false,
   });
 }
 
@@ -83,5 +84,55 @@ describe("computeStatus counting", () => {
     const w: W[] = [[10, 197], [11, 197], [12, 200], [15, 197], [16, 200], [17, 197]];
     expect(status(w, 17)).toMatchObject({ counted: 5, inside: 3 });
     expect(status(w, 17, { created: 15 })).toMatchObject({ counted: 2, inside: 1 });
+  });
+});
+
+describe("band edges", () => {
+  it("are compared as shown, to 0.1 lb", () => {
+    const history: ForecastHistory = {
+      t0: Date.UTC(2031, 0, 1), firstKey: "2031-01-01", labels: [], yearLabels: [], todayIndex: 11,
+      weighIns: [{ i: 11, weight: 199, avg: 199 }],
+    };
+    const s = computeStatus({
+      history, startIndex: 10, createdIndex: 10, goalWeightLb: 180, lapsed: false,
+      band: { lo: flat(195), mid: flat(197), hi: flat(198.96) },
+    });
+    expect(s.latest).toMatchObject({ hi: 199, position: "inside" });
+  });
+});
+
+describe("lapsedRecently", () => {
+  const key = (k: number) => new Date(Date.UTC(2031, 0, 1 + k)).toISOString().slice(0, 10);
+  /** Days 0..today, fully logged except where listed. */
+  const run = (today: number, o: { noKcal?: number[]; noWeight?: number[] } = {}) =>
+    lapsedRecently(
+      Array.from({ length: today + 1 }, (_, k) => ({
+        dateKey: key(k),
+        weight: o.noWeight?.includes(k) ? null : k === 20 ? 205 : 200, // one jump
+        kcal: o.noKcal?.includes(k) ? null : 2000,
+      })) as DailyPoint[],
+      key(0),
+      key(today),
+    );
+
+  it("ignores a jump on the scale with steady logging", () => {
+    expect(run(21)).toBe(false);
+  });
+
+  it("needs two calorie days in a row, not counting today", () => {
+    expect(run(21, { noKcal: [19] })).toBe(false);
+    expect(run(21, { noKcal: [20, 21] })).toBe(false);
+    expect(run(21, { noKcal: [18, 19] })).toBe(true);
+  });
+
+  it("needs more than 3 days without a weigh-in", () => {
+    expect(run(21, { noWeight: [15, 16, 17] })).toBe(false);
+    expect(run(21, { noWeight: [15, 16, 17, 18] })).toBe(true);
+    expect(run(21, { noWeight: [18, 19, 20, 21] })).toBe(false); // still open: that is "stale"
+  });
+
+  it("forgets a lapse that ended more than 14 days ago", () => {
+    expect(run(30, { noKcal: [15, 16] })).toBe(true);
+    expect(run(31, { noKcal: [15, 16] })).toBe(false);
   });
 });

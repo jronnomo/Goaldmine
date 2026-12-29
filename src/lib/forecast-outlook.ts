@@ -12,7 +12,10 @@ import {
   type ForecastBand,
   type GoalDays,
 } from "@/lib/weight-forecast-core";
+import { noFatMessage } from "@/lib/forecast-copy";
+import { LIMITS } from "@/lib/forecast-types";
 import type {
+  BandPosition,
   DateWindow,
   ForecastCautionCode,
   ForecastOutlook,
@@ -23,6 +26,26 @@ import type {
 /** Without a body-fat reading, a goal this share below the lowest logged weight gets a caution. */
 const VERY_LOW_GOAL_SHARE = 0.85;
 const MAX_DEFAULT_STEPS = 5;
+
+/** Band edges are shown to 0.1 lb, so they are compared at 0.1 lb too. */
+export const roundEdge = (v: number) => Math.round(v * 10) / 10;
+
+export function bandPosition(weightLb: number, lo: number, hi: number): BandPosition {
+  return weightLb < roundEdge(lo) ? "below" : weightLb > roundEdge(hi) ? "above" : "inside";
+}
+
+/** Below this estimate a reading cannot be right for that weight. */
+const MIN_ESTIMATE_PCT = LIMITS.refBodyFatPct[0];
+
+/** Why a body fat reading cannot be used with these weights, or null. */
+export function referenceError(
+  reference: BodyFatReference | null,
+  weightsLb: readonly number[],
+): string | null {
+  if (!reference) return null;
+  const bad = weightsLb.find((w) => (bodyFatAt(w, reference) as number) < MIN_ESTIMATE_PCT);
+  return bad === undefined ? null : noFatMessage(bad);
+}
 
 /** Multiples of 5 lb strictly between start and goal (highest 5), then the goal. */
 export function defaultMilestones(startLb: number, goalLb: number): number[] {

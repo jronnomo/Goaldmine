@@ -15,6 +15,7 @@ import {
   medianHeading,
   projectForecast,
   simulate,
+  spikeBreakdown,
   startPoint,
   type ForecastFit,
   type SimulateParams,
@@ -514,5 +515,29 @@ describe("projectForecast", () => {
     start = performance.now();
     projectForecast(FIT, { goalWeightLb: goal, dailyKcal: DIET_KCAL, bigDaysPerMonth: 2 });
     expect(performance.now() - start).toBeLessThan(500);
+  });
+});
+
+describe("a long lapse with stray weigh-ins", () => {
+  it("measures the jump from the previous run, not from the strays", () => {
+    const rows: [number | null, number | null][] = [
+      ...days(20, 180),
+      ...Array.from({ length: 30 }, (_, i): [number | null, number | null] => [
+        [5, 15, 25].includes(i) ? 187 : null,
+        null,
+      ]),
+      ...days(10, 188),
+    ];
+    const run = (startIndex: number, length: number, settled: number, current: boolean) => ({
+      startKey: point(startIndex, null, null).dateKey,
+      endKey: point(startIndex + length - 1, null, null).dateKey,
+      current,
+      startIndex,
+      settled: Array.from({ length }, () => settled),
+      transient: Array.from({ length }, () => 0),
+    });
+    const [spike, ...rest] = spikeBreakdown(grid(rows), [run(0, 20, 180, false), run(50, 10, 185, true)]);
+    expect(rest).toEqual([]);
+    expect(spike).toMatchObject({ beforeLb: 180, jumpLb: 8, stuckLb: 5, transientLb: 3 });
   });
 });

@@ -436,6 +436,19 @@ export function ForecastWeightChart({
                 {pickedT !== null && (
                   <ReferenceLine x={pickedT} stroke="var(--foreground)" strokeWidth={1} />
                 )}
+                {/* A card-coloured casing keeps the dashes visible on a band edge.
+                    It goes under the middle line, which must stay visible after today. */}
+                {layers.heading && (
+                  <Line
+                    dataKey="heading"
+                    type="linear"
+                    stroke="var(--card)"
+                    strokeWidth={4}
+                    dot={false}
+                    activeDot={false}
+                    isAnimationActive={false}
+                  />
+                )}
                 {layers.mid && (
                   <Line
                     dataKey="mid"
@@ -460,18 +473,6 @@ export function ForecastWeightChart({
                     activeDot={false}
                     connectNulls={false}
                     isAnimationActive={!reduce}
-                  />
-                )}
-                {/* A card-coloured casing keeps the dashes visible on a band edge. */}
-                {layers.heading && (
-                  <Line
-                    dataKey="heading"
-                    type="linear"
-                    stroke="var(--card)"
-                    strokeWidth={4}
-                    dot={false}
-                    activeDot={false}
-                    isAnimationActive={false}
                   />
                 )}
                 {layers.heading && (

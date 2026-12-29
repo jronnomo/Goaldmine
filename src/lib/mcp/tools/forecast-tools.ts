@@ -22,7 +22,7 @@ import {
 import { loadActiveForecast } from "@/lib/forecast-data";
 import { ForecastShape } from "@/lib/forecast-schema";
 import { cautionsFor } from "@/lib/forecast-copy";
-import { weekNumber } from "@/lib/forecast-outlook";
+import { bandPosition, roundEdge, weekNumber } from "@/lib/forecast-outlook";
 import { ForecastError, LIMITS, type ActiveForecastView, type ForecastOutlook } from "@/lib/forecast-types";
 
 const UNAVAILABLE = "Weight forecasts aren't available on this database yet.";
@@ -103,11 +103,9 @@ function activeForecast(view: ActiveForecastView, includeDaily: boolean) {
   let headingOut = null;
   if (heading && headingKcal !== null) {
     const from = addKey(saved.startKey, heading.fromIndex - startIndex);
-    const goalAt = heading.values.findIndex((v) => v <= saved.inputs.goalWeightLb);
     headingOut = {
       from,
       kcal: headingKcal,
-      goalDate: goalAt < 0 ? null : addKey(from, goalAt),
       next: HEADING_AHEAD.map((n) => ({ date: addKey(from, n), lb: heading.values[n]! })),
     };
   }
@@ -127,14 +125,14 @@ function activeForecast(view: ActiveForecastView, includeDaily: boolean) {
       .slice(-MAX_WEIGH_INS)
       .map((w) => {
         const k = w.i - startIndex;
-        const lo = band.lo[k]!;
-        const hi = band.hi[k]!;
+        const lo = roundEdge(band.lo[k]!);
+        const hi = roundEdge(band.hi[k]!);
         return {
           date: addKey(saved.startKey, k),
           weightLb: w.weight,
           lo,
           hi,
-          position: w.weight < lo ? "below" : w.weight > hi ? "above" : "inside",
+          position: bandPosition(w.weight, lo, hi),
         };
       }),
     ...(includeDaily ? { daily: dailyRows(view, band) } : {}),
@@ -213,8 +211,13 @@ export function registerForecastTools(server: McpServer): void {
       description:
         "The active saved forecast: its locked range, goal date windows, today's status, the current heading and " +
         "weigh-ins since the start. Use it to say whether a weigh-in is inside, above or below the range. Some " +
-        "weigh-ins are expected to land outside it, so one reading outside is normal. Pass includeDaily only when " +
-        "you need day-by-day rows.",
+        "weigh-ins are expected to land outside it, so one reading outside is normal. Pass on anything in cautions, " +
+        "and never shame or blame the user for a reading. heading is a middle-only line with no range, separate " +
+        "from the saved forecast; never quote it as a date. status.kind: inside, above, below (latest weigh-in " +
+        "against today's range); above_repeated, below_repeated (3 or more in a row); break (above the range after " +
+        "logging lapsed); no_weigh_in_today; stale (none for 3 days or more); start_only (just made); " +
+        "first_at_goal (one reading at the goal); goal_reached (7-day average at the goal); ended (past the " +
+        "18-month horizon). Pass includeDaily only when you need day-by-day rows.",
       inputSchema: { includeDaily: z.boolean().optional().describe("Add day-by-day rows.") },
     },
     async ({ includeDaily }) =>
@@ -242,7 +245,8 @@ export function registerForecastTools(server: McpServer): void {
         "Propose first: call preview_weight_forecast, show the user the goal, calories, start point and date window, " +
         "say that saving replaces and archives any current forecast, and call this only after they explicitly " +
         `approve. The saved range never moves. Needs at least ${LOW_KCAL} calories a day and a weigh-in within 3 ` +
-        "days of the start.",
+        "days of the start. Resend exactly the asOf, milestones, body fat pair (refBodyFatPct, refWeightLb) and " +
+        "macros that were previewed, or the saved forecast will differ from what they approved.",
       inputSchema: {
         ...ForecastShape,
         note: z.string().max(LIMITS.noteMax).optional().describe("A short note kept with the forecast."),

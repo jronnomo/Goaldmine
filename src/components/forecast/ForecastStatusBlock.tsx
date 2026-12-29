@@ -54,6 +54,7 @@ export function ForecastStatusBlock({ active }: { active: ActiveForecastView }) 
   const copy = statusCopy(status, {
     goalLb: saved.inputs.goalWeightLb,
     kcal: saved.inputs.dailyKcal,
+    heading: headingKcal !== null,
   });
   const finished = status.kind === "goal_reached" || status.kind === "ended";
 
