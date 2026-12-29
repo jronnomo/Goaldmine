@@ -95,6 +95,39 @@ function EndLabel({
   );
 }
 
+/** One-line scrub readout: "Nov 3  162.8 lb  avg 162.5". */
+function ScrubReadout({
+  active,
+  payload,
+  label,
+  labelByTime,
+  units,
+}: {
+  active?: boolean;
+  payload?: ReadonlyArray<{ dataKey?: unknown; value?: unknown }>;
+  label?: unknown;
+  labelByTime: Map<number, string>;
+  units: string;
+}) {
+  const pick = (key: string) => {
+    const v = payload?.find((p) => p.dataKey === key)?.value;
+    return typeof v === "number" ? v : null;
+  };
+  const weight = pick("weight");
+  const trend = pick("trend");
+  // Null rows are the synthetic gap breaks — there is nothing to read there.
+  if (!active || weight === null) return null;
+  return (
+    <div className="flex h-7 items-center gap-2 whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--background)] px-3 text-xs tabular-nums">
+      <span className="text-[var(--muted)]">{labelByTime.get(Number(label)) ?? ""}</span>
+      <span className="font-semibold text-foreground">
+        {fmt(weight)} {units}
+      </span>
+      {trend !== null && <span className="text-[var(--muted)]">avg {trend.toFixed(1)}</span>}
+    </div>
+  );
+}
+
 export function WeightChart({
   data,
   ariaLabel,
@@ -199,7 +232,7 @@ export function WeightChart({
         </div>
       )}
       <div className="flex items-center justify-between gap-2 mb-1">
-        <div className="flex items-center gap-2.5 text-[10px] text-[var(--muted)]">
+        <div className="flex items-center gap-2.5 text-[11px] text-[var(--muted)]">
           <span className="inline-flex items-center gap-1">
             <span
               aria-hidden="true"
@@ -227,7 +260,7 @@ export function WeightChart({
                    computed to ≈21px — under the 44px touch minimum — and had
                    no focus ring. The button is the 44px hit area; the inner span is
                    the smaller visible pill. */
-                className="group flex h-11 items-center focus-visible:outline-none"
+                className="group flex h-11 min-w-11 items-center justify-center focus-visible:outline-none"
               >
                 <span
                   className={`rounded-full border px-3 py-1.5 text-xs leading-none transition-colors group-focus-visible:ring-2 group-focus-visible:ring-[var(--accent)] ${
@@ -243,10 +276,14 @@ export function WeightChart({
         </div>
       </div>
 
-      <div className="h-52" role="img" aria-label={computedLabel}>
+      <div
+        className="h-60 select-none"
+        // Sideways drags scrub the chart; vertical swipes still scroll the page.
+        style={{ touchAction: "pan-y pinch-zoom", WebkitTouchCallout: "none" }}
+        role="img" aria-label={computedLabel}>
         <div aria-hidden="true" className="w-full h-full">
           <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={rows} margin={{ top: 16, right: 42, left: 0, bottom: 0 }}>
+            <ComposedChart key={activeKey} data={rows} margin={{ top: 36, right: 42, left: 0, bottom: 0 }}>
               {/* Solid hairlines, horizontal only — dashes read as a threshold. */}
               <CartesianGrid vertical={false} stroke="var(--border)" />
               <XAxis
@@ -257,7 +294,7 @@ export function WeightChart({
                 ticks={xTicks.map((x) => x.t)}
                 tickFormatter={(t: number) => tickLabel.get(t) ?? ""}
                 stroke="var(--muted)"
-                fontSize={11}
+                fontSize={12}
                 tickLine={false}
                 axisLine={false}
                 tickMargin={6}
@@ -268,27 +305,19 @@ export function WeightChart({
                 ticks={yAxis.ticks}
                 interval={0}
                 stroke="var(--muted)"
-                fontSize={11}
+                fontSize={12}
                 tickLine={false}
                 axisLine={false}
                 width={34}
               />
+              {/* Phone-first: a one-line pill pinned in the reserved top margin,
+                  so neither the finger nor the readout ever covers the data. */}
               <Tooltip
                 cursor={{ stroke: "var(--muted)", strokeWidth: 1 }}
-                contentStyle={{
-                  background: "var(--card)",
-                  border: "1px solid var(--border)",
-                  borderRadius: 8,
-                  fontSize: 12,
-                }}
-                labelFormatter={(t) => labelByTime.get(Number(t)) ?? ""}
-                formatter={(value, name) => {
-                  if (value === null || value === undefined) return [];
-                  const v = Number(value);
-                  return name === "trend"
-                    ? [`${v.toFixed(1)} ${units}`, `${TREND_WINDOW_DAYS}-day avg`]
-                    : [`${fmt(v)} ${units}`, "Weigh-in"];
-                }}
+                position={{ y: 0 }}
+                offset={0}
+                isAnimationActive={false}
+                content={<ScrubReadout labelByTime={labelByTime} units={units} />}
               />
               {/* Raw readings sit UNDER the trend as recessive dots. They are not
                   connected: with a 40-day gap in the series, a connecting line
