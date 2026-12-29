@@ -155,6 +155,8 @@ export type ForecastFormData = {
     bigDaysPerMonth: number;
     reference: BodyFatReference | null; // active forecast's only (R15)
     milestones: number[];
+    /** The saved forecast's, when it was entered as macros. */
+    macros: { proteinG: number; carbsG: number; fatG: number } | null;
   };
 };
 

@@ -4,7 +4,7 @@
  * string comes from the server's `labels`, and "today" is `todayIndex`.
  */
 import { READOUT, fmtLb } from "@/lib/forecast-copy";
-import { dateWindow, weekNumber } from "@/lib/forecast-outlook";
+import { bandPosition, dateWindow, roundEdge, weekNumber } from "@/lib/forecast-outlook";
 import type { ForecastRange, WeightForecastOverlay } from "@/lib/forecast-types";
 import {
   DAY_MS,
@@ -57,6 +57,9 @@ export type Readout = {
   detail: string | null;
 };
 
+/** Without the week row, a date this near the left edge (as a share of the
+ *  width) would run into the lowest weight label. */
+const DATE_LABEL_CLEARANCE = 0.09;
 /** 90d is only offered when it would cut something off. */
 const NINETY_MIN_HISTORY = 95;
 const MAX_WEEK_LABELS = 9;
@@ -209,6 +212,10 @@ export function buildForecastView(
       5,
     );
   }
+  if (!near) {
+    const clear = dayT(o, from) + DATE_LABEL_CLEARANCE * (to - from) * DAY_MS;
+    xTicks = xTicks.filter((tick) => tick.t >= clear);
+  }
 
   const lastBand = [...rows].reverse().find((row) => row.band !== null)?.band;
   const labelRight = lastBand !== undefined && lastBand !== null && lastBand[1] < o.goalWeightLb;
@@ -244,9 +251,9 @@ export function dayIndexAt(o: WeightForecastOverlay, t: number): number {
 }
 
 const lbText = (v: number) => fmtLb(Math.round(v * 10) / 10);
-const span = (b: { lo: number; hi: number }) => `${b.lo.toFixed(1)}–${b.hi.toFixed(1)}`;
+const span = (b: { lo: number; hi: number }) => `${roundEdge(b.lo).toFixed(1)}–${roundEdge(b.hi).toFixed(1)}`;
 const positionWord = (w: number, b: { lo: number; hi: number }) =>
-  w < b.lo ? READOUT.below : w > b.hi ? READOUT.above : READOUT.inside;
+  READOUT[bandPosition(w, b.lo, b.hi)];
 
 /** "Wk N · " on days after the start, in the ranges that draw week blocks. */
 function weekPrefix(o: WeightForecastOverlay, i: number, r: ForecastRange): string {

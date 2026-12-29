@@ -8,7 +8,6 @@ import type { DailyPoint } from "@/lib/trends-core";
 import { resolvePoints, trailingMean } from "@/lib/weight-chart-core";
 import {
   HORIZON_DAYS,
-  detectRuns,
   fitForecast,
   medianHeading,
   startPoint,
@@ -16,8 +15,8 @@ import {
   type ForecastFit,
   type ForecastReason,
 } from "@/lib/weight-forecast-core";
-import { buildOutlook, defaultMilestones } from "@/lib/forecast-outlook";
-import { computeStatus } from "@/lib/forecast-status";
+import { buildOutlook, defaultMilestones, referenceError } from "@/lib/forecast-outlook";
+import { computeStatus, lapsedRecently } from "@/lib/forecast-status";
 import {
   ForecastError,
   makeOverlay,
@@ -36,6 +35,7 @@ const LABEL_DAYS_AHEAD = HORIZON_DAYS + 8;
 const RECENT_KCAL_DAYS = 14;
 const RECENT_KCAL_MIN_LOGGED = 5;
 const MAX_SPIKES = 6;
+const HEADING_LOOKBACK_DAYS = 7;
 
 /** Whole calendar days from key a to key b. UTC arithmetic, so DST cannot skew it. */
 function dayDiff(a: string, b: string): number {
@@ -165,14 +165,24 @@ function headingFor(
 ): { heading: NonNullable<ActiveForecastView["overlay"]["heading"]>; kcal: number } | null {
   try {
     const todayKey = dateKey(now);
-    const sp = startPoint(points, todayKey);
-    if (!sp || sp.dateKey <= saved.startKey) return null;
-    const fit = fitForecast(points, {
-      asOfKey: sp.dateKey,
-      reference: saved.inputs.reference,
-      summary: false,
-    });
-    if (!fit.ok) return null;
+    // A jump can leave the newest stretch too short to fit for a few days, so
+    // fall back to the last day that did. A failed fit returns before any work.
+    let found: { fit: ForecastFit; fromKey: string } | null = null;
+    let tried = "";
+    for (let back = 0; back <= HEADING_LOOKBACK_DAYS && !found; back++) {
+      const sp = startPoint(points, dateKey(addDays(startOfDay(now), -back)));
+      if (!sp || sp.dateKey === tried) continue;
+      if (sp.dateKey <= saved.startKey) break;
+      tried = sp.dateKey;
+      const fit = fitForecast(points, {
+        asOfKey: sp.dateKey,
+        reference: saved.inputs.reference,
+        summary: false,
+      });
+      if (fit.ok) found = { fit, fromKey: sp.dateKey };
+    }
+    if (!found) return null;
+    const { fit } = found;
 
     const recentKey = recentFromKey(now);
     const recent = loggedKcal(points, recentKey > saved.startKey ? recentKey : saved.startKey, todayKey);
@@ -182,7 +192,7 @@ function headingFor(
       ? Math.round(mean(loggedKcal(points, saved.startKey, todayKey)))
       : saved.inputs.dailyKcal;
     const values = medianHeading(fit, kcal, logged ? 0 : saved.inputs.bigDaysPerMonth);
-    return { heading: { fromIndex: dayDiff(history.firstKey, sp.dateKey), values }, kcal };
+    return { heading: { fromIndex: dayDiff(history.firstKey, found.fromKey), values }, kcal };
   } catch (e) {
     console.error("[forecast] heading failed", e);
     return null;
@@ -218,7 +228,7 @@ function buildActiveView(
     createdIndex: dayDiff(history.firstKey, saved.createdKey),
     goalWeightLb,
     band: saved.band,
-    brokeSinceStart: detectRuns(points).runs.some((r) => r.startKey > saved.startKey),
+    lapsed: lapsedRecently(points, saved.startKey, dateKey(now)),
   });
   const overlay = makeOverlay(
     history,
@@ -265,6 +275,11 @@ function recentKcalDefault(points: readonly DailyPoint[], now: Date): number | n
   return recent.length >= RECENT_KCAL_MIN_LOGGED ? Math.round(mean(recent) / 10) * 10 : null;
 }
 
+function savedMacros(saved: SavedForecast | null): ForecastFormData["defaults"]["macros"] {
+  const { proteinG = null, carbsG = null, fatG = null } = saved?.inputs ?? {};
+  return proteinG === null || carbsG === null || fatG === null ? null : { proteinG, carbsG, fatG };
+}
+
 function buildFormData(a: {
   fit: ForecastFit;
   points: readonly DailyPoint[];
@@ -301,6 +316,7 @@ function buildFormData(a: {
       bigDaysPerMonth: saved?.inputs.bigDaysPerMonth ?? 0,
       reference: a.reference,
       milestones,
+      macros: savedMacros(saved),
     },
   };
 }
@@ -343,6 +359,8 @@ export async function loadRefitForm(o: {
   if (!result.ok) {
     throw new ForecastError(result.code, "Not enough history from that start day.", { reasons: result.reasons });
   }
+  const noFat = referenceError(o.reference, [result.fit.currentWeightLb]);
+  if (noFat) throw new ForecastError("invalid_input", noFat);
   return buildFormData({ fit: result.fit, points, history, saved, reference: o.reference, now });
 }
 

@@ -43,7 +43,7 @@ function formData(): { data: ForecastFormData; history: ForecastHistory } {
       startWeightLb: fit.currentWeightLb, todayKey: day(59), weighInsAfterStart: 0,
       defaults: {
         goalWeightLb: null, dailyKcal: 2150, kcalSource: "recent",
-        bigDaysPerMonth: 0, reference: null, milestones: [],
+        bigDaysPerMonth: 0, reference: null, milestones: [], macros: null,
       },
     },
   };
@@ -67,6 +67,20 @@ describe("parseForecastForm", () => {
     expect(parseForecastForm(fields({ mode: "macros", protein: "150" }))).toMatchObject({ ok: false, field: "protein" });
     expect(parseForecastForm(fields({ bodyFat: "22" }))).toMatchObject({ ok: false, field: "bodyFat" });
     expect(parseForecastForm(fields({ milestones: "200 abc" }))).toMatchObject({ ok: false, field: "milestones" });
+  });
+
+  it("opens in macros mode when the saved forecast had macros", () => {
+    const { data } = formData();
+    data.defaults.macros = { proteinG: 160, carbsG: 200, fatG: 60 };
+    expect(initialFields(data)).toMatchObject({ mode: "macros", protein: "160", carbs: "200", fat: "60" });
+  });
+
+  it.each([
+    ["200,190", [200, 190]],
+    ["200, 190 185", [200, 190, 185]],
+    ["200,5 190", [200.5, 190]],
+  ])("reads milestones %s", (milestones, list) => {
+    expect(parseForecastForm(fields({ goal: "180", milestones }))).toMatchObject({ ok: true, req: { milestones: list } });
   });
 
   it("treats the body-fat pair as all or nothing", () => {

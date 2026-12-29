@@ -1162,9 +1162,14 @@ export function spikeBreakdown(
   runs: readonly RunSeries[],
 ): Spike[] {
   const spikes: Spike[] = [];
-  for (const run of runs) {
+  for (let r = 1; r < runs.length; r++) {
+    const run = runs[r];
+    // "Before" is where the previous usable run ended (only the last run can be
+    // unusable), so stray weigh-ins during a lapse do not hide the jump.
+    const previous = runs[r - 1];
     const before: number[] = [];
-    for (let i = run.startIndex - 1; i >= 0 && before.length < 3; i--) {
+    const end = previous.startIndex + previous.settled.length - 1;
+    for (let i = end; i >= previous.startIndex && before.length < 3; i--) {
       const w = points[i].weight;
       if (w !== null) before.push(w);
     }
@@ -1308,9 +1313,6 @@ export function fitForecast(
     ...run,
     startIndex: run.startIndex + offset,
   }));
-  // A run cut by the window edge did not begin with a break.
-  const cut = offset > 0 ? offset + recent.findIndex((d) => d.weight !== null) : -1;
-
   // The lowest weight ever logged, not just within the window.
   const weighIns = all.flatMap((d) => (d.weight !== null ? [d.weight] : []));
   const start = startPoint(days) as StartPoint; // checked by missingData
@@ -1330,7 +1332,7 @@ export function fitForecast(
     reference,
     draws,
     runs,
-    spikes: spikeBreakdown(all, runs.filter((run) => run.startIndex !== cut)),
+    spikes: spikeBreakdown(all, runs),
     backtest: summary,
   };
 }

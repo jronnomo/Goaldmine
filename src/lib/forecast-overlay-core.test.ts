@@ -197,3 +197,12 @@ describe("readout", () => {
     );
   });
 });
+
+describe("left-edge date label", () => {
+  it("drops a date that would run into the weight labels", () => {
+    const view = buildForecastView(overlay(), "all");
+    const [x0, x1] = view.xDomain;
+    expect(view.xTicks.length).toBeGreaterThan(0);
+    for (const tick of view.xTicks) expect((tick.t - x0) / (x1 - x0)).toBeGreaterThanOrEqual(0.09);
+  });
+});

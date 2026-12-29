@@ -1,7 +1,7 @@
 // Pure and client-safe: turns the form's text into a request, and a request
 // into the same outlook the server and MCP build.
 import { PAGE, errorCopy } from "@/lib/forecast-copy";
-import { buildOutlook, normalizeMilestones } from "@/lib/forecast-outlook";
+import { buildOutlook, normalizeMilestones, referenceError } from "@/lib/forecast-outlook";
 import {
   LIMITS,
   makeOverlay,
@@ -39,11 +39,11 @@ export function initialFields(form: ForecastFormData): FormStrings {
   const d = form.defaults;
   return {
     goal: d.goalWeightLb === null ? "" : String(d.goalWeightLb),
-    mode: "kcal",
+    mode: d.macros ? "macros" : "kcal",
     kcal: d.dailyKcal === null ? "" : String(d.dailyKcal),
-    protein: "",
-    carbs: "",
-    fat: "",
+    protein: d.macros ? String(d.macros.proteinG) : "",
+    carbs: d.macros ? String(d.macros.carbsG) : "",
+    fat: d.macros ? String(d.macros.fatG) : "",
     bigDays: d.bigDaysPerMonth,
     bodyFat: d.reference ? String(d.reference.bodyFatPct) : "",
     bodyFatWeight: d.reference ? String(d.reference.weightLb) : "",
@@ -118,7 +118,8 @@ export function parseForecastForm(f: FormStrings): ParsedForm {
     req.refWeightLb = reference.weightLb;
   }
 
-  const words = f.milestones.split(/[\s;]+|,\s+/).filter(Boolean);
+  // A comma followed by exactly one digit is a decimal point; any other splits.
+  const words = f.milestones.split(/[\s;]+|,(?!\d(?!\d))/).filter(Boolean);
   if (words.length > 0) {
     const list = words.map(decimal);
     if (list.length > LIMITS.milestonesMax || !list.every((v) => within(v, LIMITS.goalWeightLb))) {
@@ -137,7 +138,9 @@ const options = (req: PreviewRequest, goalWeightLb: number) => ({
 });
 
 export function goalError(data: ForecastFormData, goalWeightLb: number): string | null {
-  if (goalWeightLb < data.startWeightLb) return null;
+  if (goalWeightLb < data.startWeightLb) {
+    return referenceError(data.fit.reference, [data.startWeightLb, goalWeightLb]);
+  }
   return errorCopy(
     { ok: false, code: "goal_not_below_current", message: "", startWeightLb: data.startWeightLb },
     false,
@@ -203,7 +206,10 @@ export function previewText(
 /** Everything at once. The board does the same work in steps to stay responsive. */
 export function previewOutlook(data: ForecastFormData, history: ForecastHistory, req: PreviewRequest) {
   if (goalError(data, req.goalWeightLb)) {
-    return { ok: false as const, code: "goal_not_below_current" as const };
+    return {
+      ok: false as const,
+      code: req.goalWeightLb < data.startWeightLb ? ("invalid_input" as const) : ("goal_not_below_current" as const),
+    };
   }
   const projection = projectGoal(data, req);
   const milestones = milestoneList(data, req).map((lb) =>

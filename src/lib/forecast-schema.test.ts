@@ -11,8 +11,8 @@ describe("normalizeInputs", () => {
   });
 
   it("lets dailyKcal win over macros and keeps them", () => {
-    const r = normalizeInputs({ goalWeightLb: 180, dailyKcal: 2200, proteinG: 150, carbsG: 200, fatG: 60 });
-    expect(r.dailyKcal).toBe(2200);
+    const r = normalizeInputs({ goalWeightLb: 180, dailyKcal: 2000, proteinG: 150, carbsG: 200, fatG: 60 });
+    expect(r.dailyKcal).toBe(2000);
     expect(r.proteinG).toBe(150);
   });
 
@@ -23,6 +23,17 @@ describe("normalizeInputs", () => {
     ["a weight without its body fat percent", { goalWeightLb: 180, dailyKcal: 2000, refWeightLb: 200 }],
   ])("rejects %s", (_name, req) => {
     expect(() => normalizeInputs(req)).toThrow(ForecastError);
+  });
+
+  it("rejects calories that disagree with the macros, naming both totals", () => {
+    const req = { goalWeightLb: 180, dailyKcal: 2200, proteinG: 150, carbsG: 200, fatG: 60 };
+    expect(() => normalizeInputs(req)).toThrow(/2200.*1940/);
+  });
+
+  it("rejects a date that does not exist", () => {
+    const req = { goalWeightLb: 180, dailyKcal: 2000 };
+    expect(() => normalizeInputs({ ...req, asOf: "2031-11-31" })).toThrow(/isn't a real date/);
+    expect(normalizeInputs({ ...req, asOf: "2032-02-29" }).dailyKcal).toBe(2000);
   });
 
   it("builds the reference from both fields", () => {

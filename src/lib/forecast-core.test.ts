@@ -110,6 +110,16 @@ describe("prepareForecast", () => {
     expect(b.projection).toEqual(a.projection);
   });
 
+  it("rejects a body fat reading that leaves no fat at the current or goal weight", async () => {
+    const lean = { ...REQ, refBodyFatPct: 4, refWeightLb: 300 };
+    await expect(prepareForecast(lean, { now: NOW })).rejects.toMatchObject({
+      code: "invalid_input",
+      message: expect.stringContaining("almost no body fat"),
+    });
+    const fine = { ...REQ, refBodyFatPct: 24, refWeightLb: 205 };
+    expect((await prepareForecast(fine, { now: NOW })).outlook.bodyFat).not.toBeNull();
+  });
+
   it("previews 1199 calories with a caution", async () => {
     const p = await prepareForecast({ goalWeightLb: 185, dailyKcal: 1199 }, { now: NOW });
     expect(p.outlook.notes).toContain("low_kcal");
@@ -194,6 +204,28 @@ describe("loaders", () => {
     const view = await loadActiveForecast(db as never, { now: NOW, defaultRange: "now" });
     expect(view!.overlay.heading).toBeNull();
     expect(view!.headingKcal).toBeNull();
+  });
+
+  it("keeps the heading through a fresh jump, from the last day that fitted", async () => {
+    const row = await savedRow();
+    db.weightForecast.findFirst.mockResolvedValue(row);
+    const weights = db.measurement.findMany.getMockImplementation()!;
+    db.measurement.findMany.mockImplementation(async (args?: unknown) =>
+      (await weights(args)).map((r: { date: Date; weightLb: number }) =>
+        r.date >= noon(1) ? { ...r, weightLb: r.weightLb + 6 } : r,
+      ),
+    );
+    const view = await loadActiveForecast(db as never, { now: NOW, defaultRange: "now" });
+    expect(view!.overlay.heading!.fromIndex).toBe(view!.overlay.todayIndex - 2);
+    expect(view!.status.kind).toBe("above"); // a jump alone is not a break
+  });
+
+  it("hands the saved macros to the form", async () => {
+    const row = { ...(await savedRow()), proteinG: 150, carbsG: 180, fatG: 76 };
+    db.weightForecast.findFirst.mockResolvedValue(row);
+    const data = await loadForecastPageData();
+    if (data.state !== "ok") throw new Error(data.state);
+    expect(data.form!.defaults.macros).toEqual({ proteinG: 150, carbsG: 180, fatG: 76 });
   });
 
   it("labels one calendar day per index across a DST change and a new year", async () => {
