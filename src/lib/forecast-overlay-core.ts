@@ -3,7 +3,7 @@
  * draws and reads out. Pure and client-safe: no clock, no locale. Every date
  * string comes from the server's `labels`, and "today" is `todayIndex`.
  */
-import { READOUT, fmtLb } from "@/lib/forecast-copy";
+import { READOUT, fmtLb, goalSentence } from "@/lib/forecast-copy";
 import { bandPosition, dateWindow, roundEdge, weekNumber } from "@/lib/forecast-outlook";
 import type { ForecastRange, WeightForecastOverlay } from "@/lib/forecast-types";
 import {
@@ -333,7 +333,7 @@ export function chartAriaLabel(o: WeightForecastOverlay, units: string): string 
   const goal = `Goal ${fmtLb(o.goalWeightLb)} ${units}`;
   const win = dateWindow(o.goalDays, o.startIndex, o.yearLabels);
   if (win.p20 && win.p80) parts.push(`${goal}, likely between ${win.p20} and ${win.p80}.`);
-  else if (win.p50) parts.push(`${goal}, around ${win.p50} or later.`);
+  else if (win.p50) parts.push(goalSentence(o.goalWeightLb, win));
   else parts.push(`${goal}, not reached in this forecast.`);
   parts.push("The range is a likely span, not a promise.");
   return parts.join(" ");

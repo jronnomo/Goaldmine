@@ -206,3 +206,10 @@ describe("left-edge date label", () => {
     for (const tick of view.xTicks) expect((tick.t - x0) / (x1 - x0)).toBeGreaterThanOrEqual(0.09);
   });
 });
+
+describe("chart label with an open late end", () => {
+  it("says the same sentence as the status block", () => {
+    const label = chartAriaLabel(overlay({ goalDays: { p20: 130, p50: 150, p80: null } }), "lb");
+    expect(label).toContain("Half of simulated futures reach 195 lb by d190. The fastest 2 in 10 get there by d170");
+  });
+});

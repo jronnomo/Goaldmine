@@ -93,6 +93,7 @@ function everyString(): string[] {
   for (const p20 of ["Mar 9", null]) {
     for (const p80 of ["Jun 2", null]) {
       const w = { p20, p50: p20, p80: p20 === null ? null : p80 };
+      out.push(goalSentence(175, { ...w, p50: null, p80: null }));
       out.push(windowText(w), goalSentence(175, w));
     }
   }
@@ -132,6 +133,14 @@ describe("forecast copy", () => {
       "6 in 10 simulated futures reach 175 lb between Mar 9 and Jun 2.",
     );
     expect(windowText({ p20: "Mar 9", p50: null, p80: null })).toContain("if at all");
+  });
+
+  it("leads with the middle date when only the late end is open", () => {
+    const w = { p20: "Mar 9", p50: "Apr 1", p80: null };
+    expect(goalSentence(175, w)).toBe(
+      "Half of simulated futures reach 175 lb by Apr 1. The fastest 2 in 10 get there by Mar 9, and some don't within 18 months.",
+    );
+    expect(windowText(w)).toBe("Around Apr 1, from Mar 9");
   });
 
   it("shows the year it is given when a saved label crosses New Year", () => {

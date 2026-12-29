@@ -131,7 +131,9 @@ export function linkTitle(s: ForecastStatus): string {
 /** A date window in words. Never presents one middle date as the answer. */
 export function windowText(w: DateWindow): string {
   if (w.p20 === null) return "Not within 18 months";
-  if (w.p80 === null) return `From about ${w.p20}, if at all`;
+  if (w.p80 === null) {
+    return w.p50 === null ? `From about ${w.p20}, if at all` : `Around ${w.p50}, from ${w.p20}`;
+  }
   return w.p20 === w.p80 ? `Around ${w.p20}` : `${w.p20} to ${w.p80}`;
 }
 
@@ -141,6 +143,9 @@ export function goalSentence(goalLb: number, w: DateWindow): string {
     return w.p20 === w.p80
       ? `6 in 10 simulated futures reach ${goal} lb around ${w.p20}.`
       : `6 in 10 simulated futures reach ${goal} lb between ${w.p20} and ${w.p80}.`;
+  }
+  if (w.p20 !== null && w.p50 !== null) {
+    return `Half of simulated futures reach ${goal} lb by ${w.p50}. The fastest 2 in 10 get there by ${w.p20}, and some don't within 18 months.`;
   }
   if (w.p20 !== null) {
     return `2 in 10 simulated futures reach ${goal} lb by ${w.p20}. Some don't reach it within 18 months.`;
