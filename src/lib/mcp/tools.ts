@@ -131,6 +131,7 @@ import { registerProjectTools } from "@/lib/mcp/tools/project-tools";
 import { registerProgramTools } from "@/lib/mcp/tools/program-tools";
 import { registerGitHubTools } from "@/lib/mcp/tools/github-tools";
 import { registerRenderTools } from "@/lib/mcp/tools/render-tools";
+import { registerForecastTools } from "@/lib/mcp/tools/forecast-tools";
 import { resolveWorkoutIdForDay } from "@/lib/footage-core";
 import {
   shapeProgramTodayPayload,
@@ -679,6 +680,7 @@ export function registerAll(server: McpServer) {
   registerProgramTools(server);
   registerGitHubTools(server);
   registerRenderTools(server);
+  registerForecastTools(server);
 }
 
 // ----------------------------------------------------------------------------

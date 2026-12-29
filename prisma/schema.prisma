@@ -59,6 +59,7 @@ model User {
 
   // G2 (trends-dashboard run) — imported Apple Health daily rows
   healthDaily      HealthDaily[]
+  weightForecasts WeightForecast[]
 }
 
 model Workout {
@@ -905,4 +906,36 @@ model OAuthRefreshToken {
   @@index([userId])
   @@index([familyId])
   @@index([expiresAt])
+}
+
+// A saved weight forecast. The band is frozen at save time.
+// One active forecast per user: raw-SQL partial unique index
+// weight_forecast_one_active_per_user (hand-appended in the migration).
+model WeightForecast {
+  id              String    @id @default(cuid())
+  status          String    @default("active") // active | archived
+  startDate       DateTime // USER_TZ midnight (parseDateKey)
+  startWeightLb   Float
+  goalWeightLb    Float
+  dailyKcal       Int
+  proteinG        Int?
+  carbsG          Int?
+  fatG            Int?
+  bigDaysPerMonth Int       @default(0)
+  refBodyFatPct   Float?
+  refWeightLb     Float?
+  milestones      Json? // MilestoneDays[]: {lb,p20,p50,p80}[] frozen at save
+  engineVersion   String
+  band            Json // {lo,mid,hi: number[541]}, index = days since startDate
+  goalDays        Json // {p20,p50,p80: number|null}
+  note            String?
+  archivedAt      DateTime?
+  userId          String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([userId, startDate])
 }

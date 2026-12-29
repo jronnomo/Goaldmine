@@ -4,7 +4,7 @@
 
 Goaldmine started as a personal Mt. Elbert training planner and grew into a generic platform for pursuing *any* measurable goal — a fitness peak, a software launch, a creative project — with a coach that tells you the truth about where you actually stand.
 
-The architectural twist: **the app contains no LLM calls, no API keys, and no per-token cost.** Claude does all of its reasoning in **claude.ai**, connected to the app as a first-class OAuth connector, reading and writing through a **107-tool MCP server** the app exposes. The app itself is a deterministic logger, dashboard, and honesty engine — you get a frontier-model coach for $0 beyond an existing Claude subscription.
+The architectural twist: **the app contains no LLM calls, no API keys, and no per-token cost.** Claude does all of its reasoning in **claude.ai**, connected to the app as a first-class OAuth connector, reading and writing through a **131-tool MCP server** the app exposes. The app itself is a deterministic logger, dashboard, and honesty engine — you get a frontier-model coach for $0 beyond an existing Claude subscription.
 
 > Repo/package legacy name: `workout-planner`. Product name: **Goaldmine**.
 
@@ -16,7 +16,7 @@ The architectural twist: **the app contains no LLM calls, no API keys, and no pe
 |---|---|
 | **What it is** | Goal tracker + coaching dashboard + MCP server that an AI coach drives |
 | **Stack** | Next.js 16 (App Router) · React 19 · TypeScript (strict) · Tailwind v4 · Prisma 7 · Postgres (Neon) |
-| **AI integration** | `@modelcontextprotocol/sdk` — 107 read/write tools, streamable HTTP |
+| **AI integration** | `@modelcontextprotocol/sdk` — 131 read/write tools, streamable HTTP |
 | **Auth** | Hand-built **OAuth 2.1 authorization server** (PKCE, dynamic client registration, refresh rotation) + Auth.js with Google sign-in, invite-gated multi-tenant |
 | **Testing** | 613 Vitest unit tests across 34 files |
 | **Cost to run** | $0 marginal — no LLM calls in the app |
@@ -33,14 +33,14 @@ flowchart LR
 
     subgraph App["Next.js 16 app (Vercel)"]
         OAUTH["OAuth 2.1 server<br/>PKCE · DCR · refresh rotation<br/>.well-known discovery"]
-        MCP["/api/mcp<br/>107 MCP tools<br/>deterministic read/write — no LLM"]
+        MCP["/api/mcp<br/>131 MCP tools<br/>deterministic read/write — no LLM"]
         ENGINE["Honesty engine<br/>readiness · feasibility · gates<br/>plan linter · PR detection · XP"]
         DASH["Dashboard PWA<br/>Today · Calendar · Goals · Records<br/>Recap · Character · Coach"]
         OAUTH --> MCP --> ENGINE
         DASH --> ENGINE
     end
 
-    DB[("Postgres (Neon)<br/>30 Prisma models<br/>tenant-scoped client")]
+    DB[("Postgres (Neon)<br/>38 Prisma models<br/>tenant-scoped client")]
     GH["GitHub Projects API<br/>milestone sync for project goals"]
     FOOD["OpenFoodFacts / USDA<br/>barcode nutrition lookup"]
 
@@ -101,14 +101,15 @@ sequenceDiagram
 
 ---
 
-## The MCP surface (107 tools)
+## The MCP surface (131 tools)
 
-Registered in `src/lib/mcp/tools.ts` (+ GitHub / project / render packs). A sampler:
+Registered in `src/lib/mcp/tools.ts` (+ GitHub / project / render / forecast packs). A sampler:
 
 | Category | Tools (excerpt) |
 |----------|-----------------|
 | Session context | `get_today_plan` (kind-routes fitness vs project payloads), `get_session_brief`, `recent_history`, `weekly_summary_data` |
 | Honest math | `compute_readiness`, `preview_goal_feasibility`, `get_rarity`, `lint_plan` |
+| Weight forecast | `preview_weight_forecast`, `get_weight_forecast`, `save_weight_forecast`, `archive_weight_forecast` (date windows from your own weigh-ins and calories; a saved range never moves) |
 | Comparison | `compare_dates` — as-of snapshot of every metric family at two dates, with direction-aware deltas |
 | Logging | `log_workout` (returns new PRs), `log_hike`, `log_baseline`, `log_nutrition`, `log_note`, `log_metric` |
 | Plan control | `apply_plan_revision`, `apply_day_override`, `confirm_week`, `baseline_ops` / `workout_ops` (batched mutations) |
@@ -137,7 +138,7 @@ Mobile-first PWA. Highlights: **Today** (session brief + celebrations), **Calend
 
 ## Data model
 
-30 Prisma models. The load-bearing ones:
+38 Prisma models. The load-bearing ones:
 
 | Group | Models |
 |-------|--------|
@@ -199,7 +200,7 @@ src/lib/                 calendar · db (tenant-scoped) · readiness · rarity-c
                          tools/ (github, project, render packs)
   parsers/ formatters/   Strong-app parser + round-trip export formatters
 src/components/          mobile-first UI (BottomNav, day forms, charts, BarcodeScanner…)
-prisma/                  schema.prisma (30 models) · migrations · seed.ts
+prisma/                  schema.prisma (38 models) · migrations · seed.ts
 scripts/                 db-guard · tenant-isolation verifiers · invite minting · inspectors
 docs/                    PRDs, roadmap, coaching, qa, ux-research, integrations, gotchas
 ```
