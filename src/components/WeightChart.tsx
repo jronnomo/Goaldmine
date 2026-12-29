@@ -35,6 +35,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { ForecastWeightChart } from "@/components/ForecastWeightChart";
 import { usePrefersReducedMotion } from "@/lib/use-prefers-reduced-motion";
 import {
   TREND_WINDOW_DAYS,
@@ -129,7 +130,7 @@ function ScrubReadout({
   );
 }
 
-export function WeightChart({
+function ClassicWeightChart({
   data,
   ariaLabel,
   target,
@@ -145,8 +146,6 @@ export function WeightChart({
   units?: string;
   /** Off when the host card already shows its own summary tiles. */
   headline?: boolean;
-  /** Saved forecast to draw over the weigh-ins. Not drawn yet. */
-  forecast?: WeightForecastOverlay | null;
 }) {
   // Recharts' 1500ms mount animation ran under prefers-reduced-motion.
   // useSyncExternalStore server snapshot is false → hydration-clean.
@@ -401,5 +400,26 @@ export function WeightChart({
         </p>
       )}
     </div>
+  );
+}
+
+/** With a saved forecast the chart switches to forecast mode, which is
+ *  self-contained (`data` and `ariaLabel` are unused). Without one it is the
+ *  weigh-in log above, unchanged. */
+export function WeightChart({
+  forecast,
+  ...props
+}: Parameters<typeof ClassicWeightChart>[0] & {
+  forecast?: WeightForecastOverlay | null;
+}) {
+  return forecast ? (
+    <ForecastWeightChart
+      overlay={forecast}
+      target={props.target}
+      units={props.units}
+      headline={props.headline}
+    />
+  ) : (
+    <ClassicWeightChart {...props} />
   );
 }
