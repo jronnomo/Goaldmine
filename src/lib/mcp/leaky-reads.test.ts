@@ -49,6 +49,7 @@ const {
   mockFoodUsageCreate,
   mockFoodLibraryFindMany,
   mockHealthDailyFindMany,
+  mockWeightForecastFindFirst,
 } = vi.hoisted(() => {
   const mockFindMany = vi.fn().mockResolvedValue([]);
   const mockFindFirst = vi.fn().mockResolvedValue(null);
@@ -122,6 +123,8 @@ const {
   // db.healthDaily.findMany (amendment A5).
   const mockHealthDailyFindMany = vi.fn().mockResolvedValue([]);
 
+  const mockWeightForecastFindFirst = vi.fn().mockResolvedValue(null);
+
   const mockDb = {
     workout: { findMany: mockFindMany },
     measurement: { findMany: mockFindMany },
@@ -170,6 +173,7 @@ const {
       create: mockFoodUsageCreate,
     },
     healthDaily: { findMany: mockHealthDailyFindMany },
+    weightForecast: { findFirst: mockWeightForecastFindFirst },
   };
 
   // complete_goal's before/after game-state diff + goal-completion cores —
@@ -197,6 +201,7 @@ const {
     mockSavedMealUpdate,
     mockSavedMealDelete,
     mockNutritionLogCreate,
+    mockWeightForecastFindFirst,
     mockBaselineFindFirst,
     mockBaselineFindUniqueOrThrow,
     mockBaselineCreate,
@@ -2249,6 +2254,79 @@ describe("program-shaped day — #283/#284 coverage", () => {
       expect(payload.rules).toBe(COACHING_RULES);
       expect(payload.version).toBe(COACHING_RULES_VERSION);
       expect(res.content[0]!.text).not.toContain("userId");
+    });
+  });
+
+  // ── Weight forecast reads ───────────────────────────────────────────────────
+  // The pack is NOT mocked: both read tools run the real loaders.
+  describe("weight forecast reads", () => {
+    type Result = { isError?: boolean; content: Array<{ type: string; text: string }> };
+    // Synthetic: 60 days of weigh-ins and calories ending today.
+    const day = (ago: number) => new Date(Date.now() - ago * 86_400_000);
+    const rows = Array.from({ length: 60 }, (_, i) => ({
+      id: `r${i}`,
+      date: day(59 - i),
+      weightLb: 200 - i * 0.1,
+      calories: 2100,
+    }));
+
+    const assertScopedReads = () => {
+      const calls = vi.mocked(mockFindMany).mock.calls.map(
+        (c) => c[0] as { omit?: Record<string, unknown>; select?: Record<string, unknown> },
+      );
+      expect(calls.length).toBeGreaterThanOrEqual(3);
+      // Each read either drops userId or selects a list without it.
+      for (const c of calls) {
+        if (c.select) expect(c.select).not.toHaveProperty("userId");
+        else expect(c.omit).toEqual({ userId: true });
+      }
+    };
+
+    it("preview_weight_forecast reads scoped, succeeds and leaks nothing", async () => {
+      vi.mocked(mockFindMany).mockResolvedValue(rows as never);
+      const res = (await fakeServer.getHandler("preview_weight_forecast")({
+        goalWeightLb: 185,
+        dailyKcal: 2000,
+      })) as Result;
+      expect(res.isError).not.toBe(true);
+      assertScopedReads();
+      const text = res.content[0]!.text;
+      expect((JSON.parse(text) as { ok: boolean }).ok).toBe(true);
+      expect(text).not.toContain("userId");
+      expect(text).not.toContain("standing_rule");
+    });
+
+    it("get_weight_forecast reads the row with omit and leaks nothing", async () => {
+      vi.mocked(mockFindMany).mockResolvedValue(rows as never);
+      const flat = (v: number) => Array.from({ length: 541 }, () => v);
+      mockWeightForecastFindFirst.mockResolvedValueOnce({
+        id: "wf-1",
+        status: "active",
+        startDate: day(10),
+        createdAt: day(10),
+        startWeightLb: 195,
+        goalWeightLb: 185,
+        dailyKcal: 2000,
+        proteinG: null,
+        carbsG: null,
+        fatG: null,
+        bigDaysPerMonth: 0,
+        refBodyFatPct: null,
+        refWeightLb: null,
+        milestones: null,
+        engineVersion: "test",
+        band: { lo: flat(190), mid: flat(194), hi: flat(198) },
+        goalDays: { p20: null, p50: null, p80: null },
+        note: null,
+      });
+      const res = (await fakeServer.getHandler("get_weight_forecast")({ includeDaily: true })) as Result;
+      expect(res.isError).not.toBe(true);
+      expect(mockWeightForecastFindFirst.mock.calls[0]![0].omit).toEqual({ userId: true });
+      assertScopedReads();
+      const text = res.content[0]!.text;
+      expect((JSON.parse(text) as { active: { id: string } }).active.id).toBe("wf-1");
+      expect(text).not.toContain("userId");
+      expect(text).not.toContain("standing_rule");
     });
   });
 });

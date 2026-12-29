@@ -252,6 +252,35 @@ describe("injectUserId — HealthDaily (scoped model, G2)", () => {
 });
 
 // ---------------------------------------------------------------------------
+// injectUserId — WeightForecast (scoped model)
+// ---------------------------------------------------------------------------
+
+describe("injectUserId — WeightForecast (scoped model)", () => {
+  it("findFirst: injects userId into where", () => {
+    const result = injectUserId("WeightForecast", "findFirst", { where: { status: "active" } }, USER);
+    expect((result.where as Record<string, unknown>).userId).toBe(USER);
+    expect((result.where as Record<string, unknown>).status).toBe("active");
+  });
+
+  it("findUnique: injects userId beside the id (another tenant's row reads as missing)", () => {
+    const result = injectUserId("WeightForecast", "findUnique", { where: { id: "wf_1" } }, USER);
+    expect((result.where as Record<string, unknown>).userId).toBe(USER);
+  });
+
+  it("create: injects userId into data", () => {
+    const args = { data: { goalWeightLb: 190, dailyKcal: 2100 } };
+    const result = injectUserId("WeightForecast", "create", args, USER);
+    expect((result.data as Record<string, unknown>).userId).toBe(USER);
+  });
+
+  it("updateMany: injects userId into where (archiving only touches the caller's rows)", () => {
+    const args = { where: { status: "active" }, data: { status: "archived" } };
+    const result = injectUserId("WeightForecast", "updateMany", args, USER);
+    expect((result.where as Record<string, unknown>).userId).toBe(USER);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // injectUserId — NON-scoped models must pass through untouched
 // ---------------------------------------------------------------------------
 

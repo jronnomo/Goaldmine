@@ -19,7 +19,7 @@
 //     scope per PRD-250 §3.2: code comments/test fixtures are internal,
 //     data-not-hardcode).
 // Globbing `src/lib/**` would false-positive on both. Scope stays exactly the
-// 7 files below, matching PRD-250 FR §3.1 item 5 / architecture-critique.md
+// listed files below, matching PRD-250 FR §3.1 item 5 / architecture-critique.md
 // Attack 3.
 
 import { describe, it, expect } from "vitest";
@@ -29,7 +29,7 @@ import path from "node:path";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-// Exactly the 7 files touched by PRD-250 — no directory globbing (see header).
+// The files touched by PRD-250, plus the forecast pack and its copy — no directory globbing (see header).
 const SCOPED_FILES = [
   path.join(here, "instructions.ts"),
   path.join(here, "..", "game", "badges.ts"),
@@ -37,6 +37,8 @@ const SCOPED_FILES = [
   path.join(here, "tools", "github-tools.ts"),
   path.join(here, "tools", "project-tools.ts"),
   path.join(here, "tools", "render-tools.ts"),
+  path.join(here, "tools", "forecast-tools.ts"),
+  path.join(here, "..", "forecast-copy.ts"),
   path.join(here, "..", "metrics-registry.ts"),
 ];
 
