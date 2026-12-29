@@ -86,6 +86,20 @@ const TrendsIcon = () => (
   </svg>
 );
 
+// Forecast icon — a falling line that ends in a small ring, 20px / stroke 1.5.
+const ForecastIcon = () => (
+  <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden>
+    <path
+      d="M3 5l5 5 3-1.5 3.6 4.1"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <circle cx="16" cy="14.5" r="2" stroke="currentColor" strokeWidth="1.5" />
+  </svg>
+);
+
 // Compare icon — two opposing curved arrows, 20px / stroke 1.5, house style.
 // Evokes "then vs now" — the glance-back-forge-ahead two-date comparison.
 const CompareIcon = () => (
@@ -169,6 +183,13 @@ const navRows: NavRow[] = [
     label: "Trends",
     sub: "Weight against what you ate",
     icon: <TrendsIcon />,
+  },
+  {
+    // Like /trends, /forecast lights the Progress tab, not More.
+    href: "/forecast",
+    label: "Forecast",
+    sub: "When you could reach your goal weight",
+    icon: <ForecastIcon />,
   },
   {
     href: "/nutrition",

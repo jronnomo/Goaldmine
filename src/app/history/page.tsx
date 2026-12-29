@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { Card } from "@/components/Card";
 import { WeightChart } from "@/components/WeightChart";
+import { ForecastLinkRow } from "@/components/forecast/ForecastLinkRow";
+import { loadForecastChartSlot } from "@/lib/forecast-data";
 import { getDb } from "@/lib/db";
 import { USER_TZ } from "@/lib/calendar-core";
 
@@ -18,7 +20,7 @@ export const dynamic = "force-dynamic";
 
 export default async function HistoryPage() {
   const db = await getDb();
-  const [workouts, weighIns] = await Promise.all([
+  const [workouts, weighIns, forecast] = await Promise.all([
     db.workout.findMany({
       where: { status: { not: "planned" } },
       orderBy: { startedAt: "desc" },
@@ -32,6 +34,7 @@ export default async function HistoryPage() {
       orderBy: [{ date: "asc" }, { id: "asc" }],
       select: { date: true, weightLb: true },
     }),
+    loadForecastChartSlot("now"),
   ]);
 
   return (
@@ -50,14 +53,17 @@ export default async function HistoryPage() {
         {weighIns.length === 0 ? (
           <p className="text-sm text-[var(--muted)]">No measurements yet. Log your first weight from the Log tab below.</p>
         ) : (
-          <WeightChart
-            data={weighIns
-              .map((m) => ({
+          <>
+            <WeightChart
+              data={weighIns.map((m) => ({
                 date: m.date.toISOString(),
                 weight: m.weightLb!,
                 label: labelFmt.format(m.date),
               }))}
-          />
+              forecast={forecast.overlay}
+            />
+            <ForecastLinkRow link={forecast.link} />
+          </>
         )}
       </Card>
 

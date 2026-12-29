@@ -22,6 +22,8 @@
 import Link from "next/link";
 import { Card } from "@/components/Card";
 import { StatTile } from "@/components/StatTile";
+import { ForecastLinkRow } from "@/components/forecast/ForecastLinkRow";
+import type { ForecastChartSlot } from "@/lib/forecast-types";
 import { WeightChart } from "@/components/WeightChart";
 import { USER_TZ } from "@/lib/calendar-core";
 
@@ -47,7 +49,13 @@ const dateFmt = new Intl.DateTimeFormat("en-US", {
   timeZone: USER_TZ,
 });
 
-export function BodyCompositionCard({ model }: { model: BodyCompositionModel }) {
+export function BodyCompositionCard({
+  model,
+  forecast,
+}: {
+  model: BodyCompositionModel;
+  forecast?: ForecastChartSlot;
+}) {
   const { weights, current, start, bodyFat, weightTarget } = model;
 
   if (weights.length === 0) {
@@ -100,7 +108,14 @@ export function BodyCompositionCard({ model }: { model: BodyCompositionModel }) 
           value={delta !== null ? `${delta > 0 ? "+" : ""}${delta.toFixed(1)} lb` : "—"}
         />
       </div>
-      <WeightChart data={weights} ariaLabel={ariaLabel} target={weightTarget} headline={false} />
+      <WeightChart
+        data={weights}
+        ariaLabel={ariaLabel}
+        target={weightTarget}
+        headline={false}
+        forecast={forecast?.overlay}
+      />
+      <ForecastLinkRow link={forecast?.link ?? null} />
       {bodyFat && bodyFat.latest && (
         <p className="mt-2 text-xs text-[var(--muted)]" data-testid="bodyfat-line">
           Body fat {fmt(bodyFat.latest.value)}% · {dateFmt.format(bodyFat.latest.date)}

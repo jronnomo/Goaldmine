@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Goaldmine · Weight forecast mockup</title>
+<!--
+  Static mockup. Every number is invented and comes from the one model in the
+  script below. Every size, opacity and stroke width is provisional [verify].
+  Fonts are system stand-ins for the app's Geist faces (--font-sans).
+-->
+<style>
+/* Tokens copied from src/app/globals.css. The only color literals in this file. */
+:root, [data-theme="light"] {
+  color-scheme: light;
+  --background: #FAF3E3; --foreground: #1F1408; --muted: #7A5E3A; --card: #FFFBF0;
+  --border: #D9C8A2; --accent: #8A6212; --accent-fg: #FFFBF0;
+  --accent-soft: rgba(138, 98, 18, 0.14); --target: #9A480F; --target-fg: #FFFBF0;
+  --success: #4E6B36; --warning: #A8511A; --danger: #A82A1F;
+  --font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #0F0B07; --foreground: #F4E9D4; --muted: #9C8866; --card: #1A130C;
+  --border: #3A2E1F; --accent: #D4A437; --accent-fg: #0F0B07;
+  --accent-soft: rgba(212, 164, 55, 0.12); --target: #D97A3D; --target-fg: #FFFFFF;
+  --success: #7FA45C; --warning: #E0915C; --danger: #C0392B;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--background); color: var(--foreground); font: 14px/1.45 var(--font-sans); }
+button { font: inherit; color: inherit; }
+.intro { max-width: 804px; margin: 0 auto; padding: 24px 16px 16px; }
+.intro h1 { font-size: 20px; margin: 0 0 4px; }
+.intro p { margin: 0; color: var(--muted); }
+.columns { display: flex; flex-wrap: wrap; justify-content: center; gap: 24px; padding-bottom: 32px; }
+.phone { width: 390px; max-width: 100%; padding: 20px 16px 28px; background: var(--background); color: var(--foreground); }
+.route { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
+.route.second { margin-top: 32px; }
+.phone h2 { font-size: 24px; line-height: 1.2; letter-spacing: -0.01em; margin: 0 0 12px; }
+.phone h3 { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 16px 15px 8px; }
+
+.status { display: flex; gap: 10px; margin: 0 0 16px; }
+.status svg { flex: none; width: 24px; height: 24px; margin-top: 1px; }
+.status p { margin: 0; }
+.status .lead { font-size: 18px; font-weight: 600; line-height: 26px; }
+.status .sub { margin-top: 6px; }
+.status .quiet { margin-top: 6px; font-size: 13px; color: var(--muted); }
+
+.readout { height: 28px; display: flex; align-items: center; gap: 8px; white-space: nowrap; overflow: hidden; font-size: 13px; font-variant-numeric: tabular-nums; }
+.readout .d, .readout .r { color: var(--muted); }
+.readout b { font-weight: 600; }
+.plot { position: relative; height: 240px; border-radius: 6px; touch-action: pan-y pinch-zoom; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: crosshair; }
+.plot:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.plot svg { display: block; width: 100%; height: 240px; overflow: hidden; }
+.plot text { font-size: 11px; fill: var(--muted); }
+.plot text.halo { stroke: var(--card); stroke-width: 4px; stroke-linejoin: round; paint-order: stroke; }
+.plot text.fg { fill: var(--foreground); font-weight: 600; }
+.plot text.goal { fill: var(--target); font-weight: 600; }
+.sr { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 4px; font-size: 12px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.chips { display: grid; grid-template-columns: repeat(4, 1fr); }
+.chips button { height: 44px; padding: 0 3px; border: 0; background: none; cursor: pointer; }
+.chips button:focus-visible { outline: none; }
+.chips i { display: block; font-style: normal; font-size: 12px; line-height: 1; padding: 8px 0; border: 1px solid var(--border); border-radius: 99px; color: var(--muted); }
+.chips [aria-pressed="true"] i { border-color: var(--accent); background: var(--accent-soft); color: var(--foreground); font-weight: 600; }
+.chips button:focus-visible i { outline: 2px solid var(--accent); outline-offset: 2px; }
+.linkrow { display: flex; align-items: center; min-height: 44px; margin: 6px -15px -8px; padding: 0 15px; border-top: 1px solid var(--border); border-radius: 0 0 15px 15px; color: var(--foreground); text-decoration: none; }
+.linkrow b { margin-left: 5px; font-weight: 600; color: var(--accent); }
+.linkrow:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+</style>
+</head>
+<body>
+<header class="intro">
+  <h1>Weight forecast</h1>
+  <p>All numbers are invented. Sizes are provisional. Drag across a chart to read a day. Now and Forecast switch; 90d and All are drawn only.</p>
+</header>
+<main class="columns" id="columns"></main>
+
+<script>
+/* ---------- Model: day 0 = Mar 2, today = day 14 = Mar 16 ---------- */
+const START = 188.4, GOAL = 175, TODAY = 14, Z = 0.8416, NOISE = 1.3;
+const r1 = v => Math.round(v * 10) / 10, f1 = v => v.toFixed(1);
+const median = t => 168 + 18.2 * Math.exp(-t / 132) + 2.2 * Math.exp(-t / 4);
+const levelSd = t => 0.014 * t;                       // uncertainty of the level alone
+const half = t => t <= 0 ? 0 : Z * Math.hypot(NOISE, levelSd(t));  // plus scale noise
+const lo = t => median(t) - half(t), hi = t => median(t) + half(t);
+const firstDay = fn => { let t = 0; while (fn(t) > GOAL) t++; return t; };
+const goalP20 = firstDay(t => median(t) - Z * levelSd(t));
+const goalP80 = firstDay(t => median(t) + Z * levelSd(t));
+const wobble = { 1:.6, 2:-.4, 3:1.7, 5:.2, 6:-1.5, 7:.8, 8:.5, 10:1.9, 11:-.3, 12:1.4, 13:-.2, 14:.6 };
+const weighIns = Object.entries(wobble).map(([d, w]) => ({ t: +d, w: r1(median(+d) + w) }));
+const isIn = p => p.w >= r1(lo(p.t)) && p.w <= r1(hi(p.t));
+const insideCount = weighIns.filter(isIn).length;
+const now = weighIns[weighIns.length - 1];
+const recent = weighIns.filter(p => p.t > TODAY - 7);
+const level = median(TODAY) + recent.reduce((s, p) => s + p.w - median(p.t), 0) / recent.length;
+const heading = t => level - 0.92 * (median(TODAY) - median(t));
+const MON = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+const dateOf = t => new Date(Date.UTC(2026, 2, 2 + t));
+const label = t => MON[dateOf(t).getUTCMonth()] + " " + dateOf(t).getUTCDate();
+const verdict = isIn(now) ? "Inside the range today" : now.w > hi(TODAY) ? "Above the range today" : "Below the range today";
+const windows = {
+  now: (a => [a, a + 28])(Math.max(-3, TODAY - 14)),
+  forecast: [-3, goalP80 + 7],
+};
+
+/* ---------- Chart ---------- */
+const H = 240, L = 34, R = 42, T = 20, B = 22;
+function draw(card) {
+  const { key, day } = card.state, [a, b] = windows[key], W = card.svg.clientWidth || 326;
+  const isNow = key === "now";
+  const [yMin, yMax, step] = isNow ? [181, 190, 2] : [170, 190, 5];
+  const x = t => L + (t - a) / (b - a) * (W - L - R), y = v => T + (yMax - v) / (yMax - yMin) * (H - T - B);
+  const days = (from, n = 1) => { const o = []; for (let t = from; t < b; t += n) o.push(t); return o.concat(b); };
+  const path = pts => "M" + pts.map(p => p.map(n => n.toFixed(1)).join(",")).join("L");
+  const from0 = [0, .25, .5, .75, ...days(1)];
+  const top = [0, ...days(1)].map(t => [x(t), y(hi(t))]), bot = [0, ...days(1)].map(t => [x(t), y(lo(t))]);
+  let s = "";
+  for (let v = Math.ceil(yMin / step) * step; v <= yMax; v += step)
+    s += `<path d="M${L},${y(v)}H${W - R}" stroke="var(--border)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+  if (isNow) for (let t = a; t <= b; t += 7) s += `<text x="${x(t)}" y="${H - 5}" text-anchor="middle">${label(t)}</text>`;
+  else for (const t of days(a)) if (dateOf(t).getUTCDate() === 1) s += `<text x="${x(t)}" y="${H - 5}" text-anchor="middle">${MON[dateOf(t).getUTCMonth()]}</text>`;
+  s += `<path d="${path(top.concat([...bot].reverse()))}Z" fill="var(--accent-soft)"/>`;
+  for (const e of [top, bot]) s += `<path d="${path(e)}" fill="none" stroke="var(--accent)" stroke-opacity=".85"/>`;
+  s += `<path d="M${x(TODAY)},${T - 4}V${H - B}" stroke="var(--muted)"/>`;
+  if (!isNow) s += `<path d="M${L},${y(GOAL)}H${W - R}" stroke="var(--target)" stroke-width="1.5"/>`;
+  s += `<path d="${path(from0.map(t => [x(t), y(median(t))]))}" fill="none" stroke="var(--accent)" stroke-width="2"/>`;
+  s += `<path d="${path(days(TODAY).map(t => [x(t), y(heading(t))]))}" fill="none" stroke="var(--foreground)" stroke-width="1.5" stroke-dasharray="5 4"/>`;
+  for (const p of weighIns) if (p.t >= a) s += p.t === TODAY
+    ? `<circle cx="${x(p.t)}" cy="${y(p.w)}" r="${isNow ? 5 : 4}" fill="var(--muted)" stroke="var(--foreground)" stroke-width="1.5"/>`
+    : `<circle cx="${x(p.t)}" cy="${y(p.w)}" r="${isNow ? 3 : 2}" fill="var(--muted)"/>`;
+  s += `<circle cx="${x(0)}" cy="${y(START)}" r="4" fill="var(--card)" stroke="var(--foreground)" stroke-width="1.5"/>`;
+  s += `<text class="halo fg" x="${isNow ? x(0) + 4 : x(TODAY) + 6}" y="${y(START) + (isNow ? -17 : 4)}">Start ${f1(START)}</text>`;
+  s += `<text class="halo" x="${x(TODAY)}" y="11" text-anchor="middle">Today</text>`;
+  s += `<text class="halo fg" x="${W - 1}" y="${y(heading(b)) - 8}" text-anchor="end">heading</text>`;
+  s += isNow ? `<text class="halo goal" x="${L + 4}" y="${H - B - 7}">Goal ${GOAL} ↓</text>`
+             : `<text class="halo goal" x="${x(TODAY) + 6}" y="${y(GOAL) + 14}">Goal ${GOAL}</text>`;
+  if (day !== null) s += `<path d="M${x(day)},${T - 4}V${H - B}" stroke="var(--foreground)"/><circle cx="${x(day)}" cy="${y(median(day))}" r="4" fill="var(--accent)" stroke="var(--card)" stroke-width="2"/>`;
+  card.svg.innerHTML = s;
+
+  const d = day === null ? TODAY : day, hit = weighIns.find(p => p.t === d);
+  const main = hit ? `${f1(hit.w)} lb` : d === 0 ? `Start ${f1(START)} lb` : d > TODAY ? `middle ${f1(median(d))}` : d > 0 ? "no weigh-in" : "Before the start";
+  const range = d > 0 ? `${hit ? (isIn(hit) ? "inside" : hit.w > hi(d) ? "above" : "below") : "range"} ${f1(lo(d))}–${f1(hi(d))}` : "";
+  card.readout.innerHTML = `<span class="d">${label(d)}</span><b>${main}</b><span class="r">${range}</span>`;
+  Object.assign(card.input, { min: a, max: b, value: d });
+  card.input.setAttribute("aria-valuetext", `${label(d)}, ${main}${range ? ", " + range : ""}`);
+  card.chips.forEach(c => c.setAttribute("aria-pressed", c.dataset.k === key));
+  card.at = px => Math.max(a, Math.min(b, Math.round(a + (px - L) / (W - L - R) * (b - a))));
+}
+
+const chartHtml = `
+  <div class="readout"></div>
+  <div class="plot"><svg aria-hidden="true"></svg><input class="sr" type="range" step="1" aria-label="Day shown on the weight chart"></div>
+  <div class="legend">
+    <span><svg width="18" height="12" aria-hidden="true"><rect x=".5" y=".5" width="17" height="11" fill="var(--accent-soft)" stroke="var(--accent)" stroke-opacity=".85"/><path d="M0,6H18" stroke="var(--accent)" stroke-width="2"/></svg>likely range</span>
+    <span><svg width="6" height="6" aria-hidden="true"><circle cx="3" cy="3" r="3" fill="var(--muted)"/></svg>weigh-ins</span>
+    <span><svg width="19" height="4" aria-hidden="true"><path d="M0,2H19" stroke="var(--foreground)" stroke-width="1.5" stroke-dasharray="5 2"/></svg>current heading</span>
+  </div>
+  <div class="chips"><button type="button" data-k="now"><i>Now</i></button><button type="button" data-k="forecast"><i>Forecast</i></button><button type="button" data-k="90d" aria-disabled="true"><i>90d</i></button><button type="button" data-k="all" aria-disabled="true"><i>All</i></button></div>`;
+
+const icon = isIn(now) ? "M7.5,12.5l3,3l6,-7" : "M12,7v6M12,16v1";
+for (const theme of ["light", "dark"]) {
+  const col = document.createElement("section");
+  col.className = "phone"; col.dataset.theme = theme;
+  col.setAttribute("aria-label", theme + " theme");
+  col.innerHTML = `
+    <p class="route">/forecast, saved</p>
+    <h2>Forecast</h2>
+    <div class="status">
+      <svg viewBox="0 0 24 24" fill="none" stroke="var(${isIn(now) ? "--accent" : "--foreground"})" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/>${isIn(now) ? `<circle cx="12" cy="12" r="3.5" fill="var(--accent)" stroke="none"/>` : `<path d="${icon}"/>`}</svg>
+      <div>
+        <p class="lead">${verdict}</p>
+        <p>${f1(now.w)} lb. The range is ${f1(lo(TODAY))} to ${f1(hi(TODAY))}.</p>
+        <p class="sub">6 in 10 simulated futures reach ${GOAL} lb between ${label(goalP20)} and ${label(goalP80)}.</p>
+        <p class="quiet">${insideCount} of ${weighIns.length} weigh-ins inside so far</p>
+      </div>
+    </div>
+    <div class="card" data-range="forecast">${chartHtml}</div>
+    <p class="route second">/history</p>
+    <div class="card" data-range="now"><h3>Weight</h3>${chartHtml}
+      <a class="linkrow" href="#columns">${verdict} · <b>See forecast →</b></a></div>`;
+  document.getElementById("columns").append(col);
+  col.querySelectorAll(".card").forEach(el => {
+    const q = s => el.querySelector(s), plot = q(".plot");
+    const card = { state: { key: el.dataset.range, day: null }, svg: q(".plot svg"), readout: q(".readout"), input: q("input"), chips: [...el.querySelectorAll(".chips button")] };
+    const set = patch => { Object.assign(card.state, patch); draw(card); };
+    const move = e => set({ day: card.at(e.clientX - plot.getBoundingClientRect().left) });
+    plot.addEventListener("pointerdown", move);
+    plot.addEventListener("pointermove", move);
+    for (const ev of ["pointerleave", "pointercancel"]) plot.addEventListener(ev, () => set({ day: null }));
+    card.input.addEventListener("input", () => set({ day: +card.input.value }));
+    card.input.addEventListener("blur", () => set({ day: null }));
+    card.chips.forEach(c => c.addEventListener("click", () => windows[c.dataset.k] && set({ key: c.dataset.k, day: null })));
+    addEventListener("resize", () => draw(card));
+    draw(card);
+  });
+}
+</script>
+</body>
+</html>
