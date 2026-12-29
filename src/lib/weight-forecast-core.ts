@@ -27,7 +27,7 @@ export const ENGINE_VERSION = "1.0.0";
 
 export const HORIZON_DAYS = 540;
 export const DRAW_COUNT = 400;
-export const MIN_RUNS = 3;
+export const MIN_RUNS = 1;
 export const MIN_WEIGH_IN_DAYS = 30;
 export const MIN_CALORIE_DAYS = 30;
 export const MIN_CURRENT_RUN_WEIGH_INS = 3;
@@ -40,7 +40,7 @@ const STOP_DAYS = 2; // consecutive days without calories that end a run
 const MIN_RUN_DAYS = 5;
 const MIN_RUN_WEIGH_INS = 4;
 const MIN_RUN_COVERAGE = 0.8;
-const TRAILING_DAYS = 3;
+const TRAILING_DAYS = 3; // how stale a current run or start weigh-in may be
 
 const NOISE_SD = 1.3;
 const TRANSIENT_PRIOR_MEAN = 6;
@@ -204,7 +204,8 @@ export type ReasonCode =
   | "weigh_in_days"
   | "calorie_days"
   | "current_run_weigh_ins"
-  | "current_run_calorie_days";
+  | "current_run_calorie_days"
+  | "no_recent_weigh_in";
 
 export type ForecastReason = { code: ReasonCode; have: number; need: number };
 
@@ -217,9 +218,14 @@ export type FitOptions = {
 export type ForecastFit = {
   ok: true;
   engineVersion: string;
+  /** The forecast's day 0: draws, band and goal days all count from this day. */
   asOfKey: string;
   w0Lb: number;
-  /** Latest weigh-in at or before the as-of day. */
+  /**
+   * The start point: the latest weigh-in on the as-of day or up to 3 days
+   * before it. currentWeightKey may therefore be earlier than asOfKey; band
+   * index 0 is still the as-of day, not the weigh-in's day.
+   */
   currentWeightLb: number;
   currentWeightKey: string;
   /** Median settled and transient weight at the as-of day. */
@@ -277,7 +283,7 @@ export type BodyFatEstimate = {
 
 export type ForecastProjection = {
   engineVersion: string;
-  /** Index = days since the as-of day, 0..HORIZON_DAYS. */
+  /** Index = days since fit.asOfKey (never currentWeightKey), 0..HORIZON_DAYS. */
   band: ForecastBand;
   goalDays: GoalDays;
   daysPerPound: DaysPerPoundStep[];
@@ -630,6 +636,29 @@ function solveInitial(
 const lowestOf = (weight: readonly number[], observed: number): number =>
   weight.slice(0, observed).reduce((m, w) => (w === w && w < m ? w : m), Infinity);
 
+/**
+ * The settled path depends on where it starts, which is itself being solved
+ * for. Starting it at the run's lowest weigh-in is fine for a few weeks but
+ * several lb out over months, so solve for the self-consistent start: the fit
+ * is near-linear in it, and one secant step lands on it.
+ */
+function solveAnchored(
+  data: RunData,
+  firstPath: Float64Array,
+  firstBase: number,
+  pathFrom: (base: number) => Float64Array,
+  added: Float64Array,
+  decay: Float64Array,
+  observed: number,
+): InitialState {
+  const first = solveInitial(data.weight, firstPath, added, decay, observed);
+  const base = first.settled;
+  const second = solveInitial(data.weight, pathFrom(base), added, decay, observed);
+  const slope = base === firstBase ? 0 : (second.settled - base) / (base - firstBase);
+  const next = base + (second.settled - base) / (1 - Math.min(0.95, Math.max(0, slope)));
+  return solveInitial(data.weight, pathFrom(next), added, decay, observed);
+}
+
 /** Fit one cell to the first `observed` days of a run. */
 function fitCell(
   data: RunData,
@@ -638,9 +667,10 @@ function fitCell(
   comp: Composition | null,
   observed: number = data.kcal.length,
 ): InitialState {
-  const path = settledPath(data.kcal, cell, lowestOf(data.weight, observed), w0, comp);
+  const lowest = lowestOf(data.weight, observed);
+  const pathFrom = (base: number) => settledPath(data.kcal, cell, base, w0, comp);
   const { added, decay } = transientPaths(data.kcal, cell.rho, cell.gain, cell.maintenanceKcal);
-  return solveInitial(data.weight, path, added, decay, observed);
+  return solveAnchored(data, pathFrom(lowest), lowest, pathFrom, added, decay, observed);
 }
 
 type Grid = {
@@ -691,9 +721,12 @@ function fitGrid(runs: readonly RunData[], w0: number, comp: Composition | null)
         transients.set(head.maintenanceKcal, paths);
       }
       const path = settledPath(data.kcal, head, base, w0, comp);
+      const pathFrom = (b: number) => settledPath(data.kcal, head, b, w0, comp);
       for (let i = 0; i < block; i++) {
         const { added, decay } = paths[i];
-        out[start + i] = solveInitial(data.weight, path, added, decay, data.kcal.length).cost;
+        out[start + i] = solveAnchored(
+          data, path, base, pathFrom, added, decay, data.kcal.length,
+        ).cost;
       }
     }
     return out;
@@ -969,6 +1002,7 @@ function backtestGrid(
   grid: Grid,
   w0: number,
   compFor: CompositionFor,
+  usable: readonly boolean[],
 ): Backtest {
   const comp = compFor(FIT_C);
   const errors: { 1: number[]; 5: number[] } = { 1: [], 5: [] };
@@ -977,7 +1011,8 @@ function backtestGrid(
 
   runs.forEach((data, r) => {
     const n = data.kcal.length;
-    if (n < MIN_BACKTEST_RUN_DAYS || runs.length < 2) return;
+    // With no other usable run there is nothing to learn from but the priors.
+    if (n < MIN_BACKTEST_RUN_DAYS || !usable.some((u, other) => u && other !== r)) return;
     heldOut.push(r);
     const top = topCells(cellWeights(grid, r), BACKTEST_CELLS);
     for (const observed of [1, 5] as const) {
@@ -1063,7 +1098,9 @@ function runBacktest(points: readonly DailyPoint[], opts: FitOptions) {
   const prepared = prepare(points, opts.asOfKey);
   const { data, w0 } = prepared;
   const compFor = compositionCache(opts.reference ?? null);
-  return { prepared, ...backtestGrid(data, fitGrid(data, w0, compFor(FIT_C)), w0, compFor) };
+  const usable = prepared.detection.runs.map((r) => r.usable);
+  const grid = fitGrid(data, w0, compFor(FIT_C));
+  return { prepared, ...backtestGrid(data, grid, w0, compFor, usable) };
 }
 
 /** Leave-one-run-out accuracy over runs of 9 days or more. */
@@ -1128,6 +1165,18 @@ export function spikeBreakdown(
 
 // ── Fit ──────────────────────────────────────────────────────────────────────
 
+export type StartPoint = { dateKey: string; weightLb: number };
+
+/** Latest weigh-in on the as-of day or up to 3 days before it, else null. */
+export function startPoint(points: readonly DailyPoint[], asOfKey?: string): StartPoint | null {
+  const days = upToDay(points, asOfKey);
+  for (let i = days.length - 1; i >= 0 && days.length - 1 - i <= TRAILING_DAYS; i--) {
+    const weight = days[i].weight;
+    if (weight !== null) return { dateKey: days[i].dateKey, weightLb: weight };
+  }
+  return null;
+}
+
 function missingData(prepared: Prepared): ForecastReason[] {
   const { days, detection } = prepared;
   const { current, runs } = detection;
@@ -1135,13 +1184,14 @@ function missingData(prepared: Prepared): ForecastReason[] {
   const need = (code: ReasonCode, have: number, min: number) => {
     if (have < min) reasons.push({ code, have, need: min });
   };
-  need("runs", runs.length, MIN_RUNS);
+  need("runs", runs.filter((r) => r.usable).length, MIN_RUNS);
   need("weigh_in_days", days.filter((d) => d.weight !== null).length, MIN_WEIGH_IN_DAYS);
   need("calorie_days", days.filter((d) => d.kcal !== null).length, MIN_CALORIE_DAYS);
   need("current_run_weigh_ins", current?.weighIns ?? 0, MIN_CURRENT_RUN_WEIGH_INS);
   if (current) {
     need("current_run_calorie_days", current.calorieDays, Math.ceil(current.days / 2));
   }
+  need("no_recent_weigh_in", startPoint(days) ? 1 : 0, 1);
   return reasons;
 }
 
@@ -1205,7 +1255,8 @@ export function fitForecast(
   const compFor = compositionCache(reference);
   const grid = fitGrid(data, w0, compFor(FIT_C));
   const weights = cellWeights(grid);
-  const { summary } = backtestGrid(data, grid, w0, compFor);
+  const usable = prepared.detection.runs.map((r) => r.usable);
+  const { summary } = backtestGrid(data, grid, w0, compFor, usable);
 
   const current = prepared.detection.current as DetectedRun;
   const currentData = data[prepared.detection.runs.indexOf(current)];
@@ -1221,8 +1272,8 @@ export function fitForecast(
   );
   const runs = runSeries(prepared, grid, weights, compFor(FIT_C));
 
-  const weighed = days.filter((d): d is DailyPoint & { weight: number } => d.weight !== null);
-  const latest = weighed[weighed.length - 1];
+  const weighIns = days.flatMap((d) => (d.weight !== null ? [d.weight] : []));
+  const start = startPoint(days) as StartPoint; // checked by missingData
   const sorted = (pick: (d: ForecastDraw) => number) => draws.map(pick).sort((a, b) => a - b);
 
   return {
@@ -1230,11 +1281,11 @@ export function fitForecast(
     engineVersion: ENGINE_VERSION,
     asOfKey: days[days.length - 1].dateKey,
     w0Lb: w0,
-    currentWeightLb: latest.weight,
-    currentWeightKey: latest.dateKey,
+    currentWeightLb: start.weightLb,
+    currentWeightKey: start.dateKey,
     settledNowLb: round(quantile(sorted((d) => d.settledLb), 0.5), 2),
     transientNowLb: round(quantile(sorted((d) => d.transientLb), 0.5), 2),
-    lowestWeightLb: Math.min(...weighed.map((d) => d.weight)),
+    lowestWeightLb: Math.min(...weighIns),
     bigDayKcal: bigDayIntake(days),
     reference,
     draws,

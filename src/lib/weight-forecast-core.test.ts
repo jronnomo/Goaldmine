@@ -14,6 +14,7 @@ import {
   medianHeading,
   projectForecast,
   simulate,
+  startPoint,
   type ForecastFit,
   type SimulateParams,
 } from "@/lib/weight-forecast-core";
@@ -312,7 +313,6 @@ describe("fitForecast", () => {
     expect(fit).toMatchObject({
       ok: false,
       reasons: [
-        { code: "runs", have: 1, need: 3 },
         { code: "weigh_in_days", have: 10, need: 30 },
         { code: "calorie_days", have: 10, need: 30 },
       ],
@@ -325,13 +325,78 @@ describe("fitForecast", () => {
     ];
     expect(fitForecast(stale)).toMatchObject({
       ok: false,
-      reasons: [{ code: "current_run_weigh_ins", have: 0, need: 3 }],
+      reasons: [
+        { code: "current_run_weigh_ins", have: 0, need: 3 },
+        { code: "no_recent_weigh_in", have: 0, need: 1 },
+      ],
     });
   });
 });
 
+describe("a steady logger with one long run", () => {
+  const LENGTH = 120;
+  const rand = noise(11);
+  const intakes = Array.from({ length: LENGTH }, () => DIET_KCAL + 120 * rand());
+  const sim = simulate({ ...TRUTH, settledLb: 195, transientLb: TRANSIENT_LB }, intakes);
+  const points = intakes.map((kcal, d) =>
+    point(d, Math.round((sim.scale[d] + 0.8 * rand()) * 10) / 10, Math.round(kcal)),
+  );
+  const fit = fitted(points);
+
+  it("fits, with default pace ratios and nothing to back-test", () => {
+    expect(fit.runs).toHaveLength(1);
+    expect(fit.spikes).toEqual([]);
+    expect(fit.backtest).toEqual({
+      runs: 0,
+      day1Mae: null,
+      day5Mae: null,
+      paceRatios: [],
+      day1Coverage: null,
+      day5Coverage: null,
+    });
+    expect([...new Set(fit.draws.map((d) => d.pace))].sort()).toEqual([0.35, 0.65, 0.8, 0.95, 1.5]);
+  });
+
+  it("keeps the true continuation inside a widened finite band", () => {
+    const future = simulate(
+      { ...TRUTH, settledLb: sim.settled[LENGTH - 1], transientLb: sim.transient[LENGTH - 1] },
+      Array.from({ length: 120 }, () => DIET_KCAL),
+    ).scale;
+    const { band } = projectForecast(fit, { goalWeightLb: 165, dailyKcal: DIET_KCAL });
+    expect([...band.lo, ...band.mid, ...band.hi].every(Number.isFinite)).toBe(true);
+    expect(Math.abs(fit.settledNowLb - sim.settled[LENGTH - 1])).toBeLessThan(2);
+    const outside = future.filter((w, t) => w < band.lo[t] - 1.5 || w > band.hi[t] + 1.5);
+    expect(outside).toHaveLength(0);
+  });
+});
+
+describe("the start point", () => {
+  const last = USER.points.length;
+  const quiet = (n: number) =>
+    Array.from({ length: n }, (_, i) => point(last + i, null, DIET_KCAL));
+  const lastWeighIn = USER.points[last - 1];
+
+  it("is a weigh-in up to 3 days old, while day 0 stays the as-of day", () => {
+    const points = [...USER.points, ...quiet(3)];
+    const fit = fitted(points);
+    expect(fit.asOfKey).toBe(points.at(-1)!.dateKey);
+    expect(fit.currentWeightKey).toBe(lastWeighIn.dateKey);
+    expect(startPoint(points)).toEqual({ dateKey: lastWeighIn.dateKey, weightLb: lastWeighIn.weight });
+    // Three more days of dieting have passed since that weigh-in.
+    expect(fit.settledNowLb).toBeLessThan(FIT.settledNowLb);
+  });
+
+  it("is missing after 4 days", () => {
+    const points = [...USER.points, ...quiet(4)];
+    expect(startPoint(points)).toBeNull();
+    const fit = fitForecast(points);
+    expect(fit.ok).toBe(false);
+    if (!fit.ok) expect(fit.reasons).toContainEqual({ code: "no_recent_weigh_in", have: 0, need: 1 });
+  });
+});
+
 describe("projectForecast", () => {
-  const goal = FIT.currentWeightLb - 14;
+  const goal = FIT.currentWeightLb - 10;
   const base = projectForecast(FIT, { goalWeightLb: goal, dailyKcal: DIET_KCAL });
 
   it("draws band edges for a single weigh-in, without day-to-day jitter", () => {
