@@ -162,3 +162,63 @@ export function pickTicks(visible: ResolvedPoint[], maxTicks = MAX_TICKS): numbe
   }
   return ticks;
 }
+
+/** Spans longer than this get calendar-month ticks instead of reading dates. */
+export const MONTH_TICK_MIN_DAYS = 60;
+
+export type AxisTick = { t: number; label: string };
+
+/**
+ * X-axis ticks. Long spans get true month starts ("Jun", "Jul", …), which is
+ * how people actually navigate a year of data; short spans keep the snapped
+ * reading dates from `pickTicks`.
+ *
+ * Month starts are computed with UTC arithmetic only, so they are identical at
+ * SSR and hydration. They sit a few hours off the user's local midnight, which
+ * is well under a pixel at this scale. January carries its year.
+ */
+export function buildXTicks(visible: ResolvedPoint[], maxMonths = 7): AxisTick[] {
+  if (spanDays(visible) < MONTH_TICK_MIN_DAYS) {
+    const byTime = new Map(visible.map((p) => [p.t, p.label]));
+    return pickTicks(visible).map((t) => ({ t, label: byTime.get(t) ?? "" }));
+  }
+  const t0 = visible[0]!.t;
+  const t1 = visible.at(-1)!.t;
+  const start = new Date(t0);
+  const y = start.getUTCFullYear();
+  const months: Array<AxisTick & { m: number }> = [];
+  for (let m = start.getUTCMonth(); ; m++) {
+    const t = Date.UTC(y, m, 1);
+    if (t > t1) break;
+    if (t < t0) continue;
+    const month = m % 12;
+    const label =
+      month === 0 ? `Jan ’${String(y + Math.floor(m / 12)).slice(-2)}` : MONTHS[month]!;
+    months.push({ t, label, m });
+  }
+  // Thin to a divisor of 12 so January always survives.
+  const step = [1, 2, 3, 6, 12].find((s) => months.length / s <= maxMonths) ?? 12;
+  return months.filter((x) => x.m % step === 0).map(({ t, label }) => ({ t, label }));
+}
+
+/** Round y-axis: whole-number steps of 1/2/5/10…, domain snapped to the ticks. */
+export function niceYAxis(
+  values: number[],
+  maxTicks = 5,
+): { domain: [number, number]; ticks: number[] } {
+  if (values.length === 0) return { domain: [0, 1], ticks: [0, 1] };
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  for (let mag = 1; ; mag *= 10) {
+    for (const base of [1, 2, 5]) {
+      const step = base * mag;
+      const lo = Math.floor(min / step) * step;
+      let hi = Math.ceil(max / step) * step;
+      if (hi === lo) hi = lo + step;
+      const count = Math.round((hi - lo) / step) + 1;
+      if (count <= maxTicks) {
+        return { domain: [lo, hi], ticks: Array.from({ length: count }, (_, i) => lo + i * step) };
+      }
+    }
+  }
+}

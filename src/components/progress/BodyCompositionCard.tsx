@@ -100,7 +100,7 @@ export function BodyCompositionCard({ model }: { model: BodyCompositionModel }) 
           value={delta !== null ? `${delta > 0 ? "+" : ""}${delta.toFixed(1)} lb` : "—"}
         />
       </div>
-      <WeightChart data={weights} ariaLabel={ariaLabel} target={weightTarget} />
+      <WeightChart data={weights} ariaLabel={ariaLabel} target={weightTarget} headline={false} />
       {bodyFat && bodyFat.latest && (
         <p className="mt-2 text-xs text-[var(--muted)]" data-testid="bodyfat-line">
           Body fat {fmt(bodyFat.latest.value)}% · {dateFmt.format(bodyFat.latest.date)}
