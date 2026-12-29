@@ -5,6 +5,7 @@
 import { describe, it, expect } from "vitest";
 import type { DailyPoint } from "@/lib/trends-core";
 import {
+  FIT_WINDOW_DAYS,
   HORIZON_DAYS,
   backtest,
   bandCoverage,
@@ -367,6 +368,58 @@ describe("a steady logger with one long run", () => {
     expect(Math.abs(fit.settledNowLb - sim.settled[LENGTH - 1])).toBeLessThan(2);
     const outside = future.filter((w, t) => w < band.lo[t] - 1.5 || w > band.hi[t] + 1.5);
     expect(outside).toHaveLength(0);
+  });
+});
+
+/** One unbroken synthetic diet of `length` days. */
+function steadyRun(length: number, seed = 5): DailyPoint[] {
+  const rand = noise(seed);
+  const intakes = Array.from({ length }, () => 2000 + 120 * rand());
+  const sim = simulate({ ...TRUTH, settledLb: 200, transientLb: 4 }, intakes);
+  return intakes.map((kcal, d) =>
+    point(d, Math.round((sim.scale[d] + 0.8 * rand()) * 10) / 10, Math.round(kcal)),
+  );
+}
+
+describe("fit options", () => {
+  it("skips the back-test extras without changing the draws", () => {
+    const lean = fitted(USER.points);
+    const quick = fitForecast(USER.points, { reference: REFERENCE, summary: false });
+    if (!quick.ok) throw new Error("fit failed");
+    expect(quick.draws).toEqual(lean.draws);
+    expect(quick.runs).toEqual(lean.runs);
+    expect(quick.backtest).toEqual({
+      runs: lean.backtest.runs,
+      day1Mae: null,
+      day5Mae: null,
+      paceRatios: lean.backtest.paceRatios,
+      day1Coverage: null,
+      day5Coverage: null,
+    });
+  });
+
+  it("learns from the last 400 days but remembers the lowest weight ever", () => {
+    const long = steadyRun(FIT_WINDOW_DAYS + 60);
+    long[10] = { ...long[10], weight: 120 };
+    const all = fitForecast(long, { reference: REFERENCE, summary: false });
+    const recent = fitForecast(long.slice(-FIT_WINDOW_DAYS), { reference: REFERENCE, summary: false });
+    if (!all.ok || !recent.ok) throw new Error("fit failed");
+    expect(all.draws).toEqual(recent.draws);
+    expect(all.lowestWeightLb).toBe(120);
+    expect(recent.lowestWeightLb).toBeGreaterThan(120);
+    expect(all.runs[0].startIndex).toBe(60);
+    expect(all.spikes).toEqual([]);
+  });
+
+  it("fits 400 days quickly enough for a page render", () => {
+    const long = steadyRun(FIT_WINDOW_DAYS);
+    const start = performance.now();
+    fitForecast(long, { reference: REFERENCE, summary: false });
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+
+  it("counts big days in the heading when asked", () => {
+    expect(medianHeading(FIT, DIET_KCAL, 4)[120]).toBeGreaterThan(medianHeading(FIT, DIET_KCAL)[120]);
   });
 });
 
